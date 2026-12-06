@@ -1,21 +1,58 @@
-# Peer: orchestration only (registration, start signal, round loop, log). The reliable FIFO
-# multicast between the peers (UDP, ACK, retransmission, hold-back) is in multicast.py.
+# Peer: orchestration (registration, start signal, round loop, logs, report) of one replica of
+# the bank. The reliable FIFO multicast between the peers (UDP, ACK, retransmission, hold-back)
+# is in multicast.py; the bank state is in bank.py and the commands of each round in workload.py.
 from constMP import * #-
+import json
+import os
 import random
+import sys
+import threading
 import time
 import xmlrpc.client
 from xmlrpc.server import SimpleXMLRPCServer
+import workload
+from bank import Bank, RECUSADO
 from multicast import ReliableFifoMulticast, ROUND_TIMEOUT
 from netconfig import get_public_ip
+
+# Commands sent in each round (C3): WORKLOAD = random | tanenbaum; WORKLOAD_SEED = seed of random
+WORKLOAD_MODES = ('random', 'tanenbaum')
+WORKLOAD = os.environ.get('WORKLOAD', 'random')
+WORKLOAD_SEED = int(os.environ.get('WORKLOAD_SEED', 42))
 
 PEERS = []
 myIpAddr = None
 
+# Replica of the bank. onDeliver runs in the receiver thread of the delivery layer, so the bank
+# and the results are guarded by their own lock. Lock order: the delivery layer holds its round
+# lock when it calls onDeliver, which takes bankLock; so never call mcast while holding bankLock.
+bank = Bank()
+results = []   # (sender, seq, result) of the current round, in delivery order
+bankLock = threading.Lock()
+
 # Called by the delivery layer for every message, in FIFO order per sender
 def onDeliver(sender, seq, payload):
-  print('Message ' + str(seq) + ' from process ' + str(sender))
+  with bankLock:
+    result = bank.apply(payload)
+    results.append((sender, seq, result))
+  print('Message ' + str(seq) + ' from process ' + str(sender) + ': ' + result)
 
 mcast = ReliableFifoMulticast(N, onDeliver)
+
+# Replica report of one round (C2). Pure: the caller holds bankLock. Balances go as strings
+# because xmlrpc only has 32-bit integers.
+def build_report(myself, log, results, bank):
+  return {'peer': myself,
+          'log': [[s, k] for (s, k) in log],
+          'results': [[s, k, r] for (s, k, r) in results],
+          'balances': {conta: str(saldo) for (conta, saldo) in bank.balances().items()},
+          'hash': bank.state_hash()}
+
+# Cents -> reais in the Brazilian format: 102010 -> '1.020,10'
+def format_reais(cents):
+  sign = '-' if cents < 0 else ''
+  reais, cent = divmod(abs(cents), 100)
+  return sign + '{:,}'.format(reais).replace(',', '.') + ',' + '%02d' % cent
 
 class ReusableSimpleXMLRPCServer(SimpleXMLRPCServer):
   # The port can be bound again right after a restart, as with the old TCP server.
@@ -35,14 +72,10 @@ class PeerService:
       unregisterFromGroupManager()
     return 'Peer process ' + str(self.myself) + ' started.'
 
-# XML-RPC server for the comparison server's start signal. Peer messages stay on UDP.
-peerServer = ReusableSimpleXMLRPCServer(
-  ('0.0.0.0', PEER_TCP_PORT),
-  allow_none=True,
-  logRequests=False,
-)
+# XML-RPC server for the comparison server's start signal (created in main(), so that importing
+# this module, as tests/test_peer.py does, binds no port). Peer messages stay on UDP.
+peerServer = None
 peerService = PeerService()
-peerServer.register_instance(peerService)
 
 def groupManagerProxy():
   # XML-RPC to the group manager. Messages between peers stay on UDP.
@@ -103,64 +136,103 @@ def waitToStart():
   peerServer.handle_request()
   return (peerService.myself, peerService.nMsgs)
 
-# From here, code is executed when program starts:
-# UDP port bound and receiver/retransmission threads started (they live for the whole process)
-mcast.start()
-registerWithGroupManager()
-print('Handler started')
+def main():
+  global peerServer, PEERS
+  if WORKLOAD not in WORKLOAD_MODES:
+    print('Invalid WORKLOAD ' + repr(WORKLOAD) + ': use one of ' + ', '.join(WORKLOAD_MODES))
+    sys.exit(1)
+  print('Workload: ' + WORKLOAD + ', seed ' + str(WORKLOAD_SEED))
 
-roundNumber = 0
-while 1:
-  print('Waiting for signal to start...')
-  (myself, nMsgs) = waitToStart()
-  print('I am up, and my ID is: ', str(myself))
+  peerServer = ReusableSimpleXMLRPCServer(
+    ('0.0.0.0', PEER_TCP_PORT),
+    allow_none=True,
+    logRequests=False,
+  )
+  peerServer.register_instance(peerService)
 
-  if nMsgs == 0:
-    print('Terminating.')
-    exit(0)
+  # UDP port bound and receiver/retransmission threads started (they live for the whole process)
+  mcast.start()
+  registerWithGroupManager()
+  print('Handler started')
 
-  roundNumber = roundNumber + 1
-  print('Starting round ' + str(roundNumber))
+  roundNumber = 0
+  while 1:
+    print('Waiting for signal to start...')
+    (myself, nMsgs) = waitToStart()
+    print('I am up, and my ID is: ', str(myself))
 
-  PEERS = getListOfPeers()
+    if nMsgs == 0:
+      print('Terminating.')
+      exit(0)
 
-  # New round (messages of other rounds are no longer accepted) and handshakes to all peers
-  mcast.start_round(roundNumber, myself, [(i, ip) for i, ip in enumerate(PEERS)])
+    roundNumber = roundNumber + 1
+    print('Starting round ' + str(roundNumber))
 
-  # Block until all handshakes were received (or timeout)
-  timedOut = not mcast.wait_all_ready(ROUND_TIMEOUT)
-  if not timedOut:
-    print('Main Thread: Received all handshakes. Sending data messages.')
+    PEERS = getListOfPeers()
 
-    # Send a sequence of data messages to all other processes
-    for msgNumber in range(0, nMsgs):
-      # Wait some random time between successive messages
-      time.sleep(random.randrange(10,100)/1000)
-      mcast.multicast({})
+    # The state of the replica is zeroed every round. Before start_round: DATA of the new round
+    # is only delivered after it, so no command of this round finds the old state.
+    with bankLock:
+      bank.reset()
+      results.clear()
+    cmds = workload.generate(WORKLOAD_SEED, roundNumber, myself, nMsgs, WORKLOAD)
 
-    # Tell all processes that I have no more messages to send (and how many I sent)
-    mcast.end_round()
+    # New round (messages of other rounds are no longer accepted) and handshakes to all peers
+    mcast.start_round(roundNumber, myself, [(i, ip) for i, ip in enumerate(PEERS)])
 
-    # Wait until I received everything (or timeout), and everyone acknowledged everything I
-    # sent (or timeout; wait_acked prints the pending sends on timeout)
-    timedOut = not mcast.wait_complete(ROUND_TIMEOUT)
+    # Block until all handshakes were received (or timeout)
+    timedOut = not mcast.wait_all_ready(ROUND_TIMEOUT)
     if not timedOut:
-      mcast.wait_acked(ROUND_TIMEOUT)
+      print('Main Thread: Received all handshakes. Sending data messages.')
 
-  if timedOut:
-    # Do not hang: send the partial log so that the verification reports the loss
-    print('ERROR: round ' + str(roundNumber) + ' timed out after ' + str(ROUND_TIMEOUT) + ' s: ' +
-          mcast.describe_missing())
+      # Send my commands of the round to all processes (myself included: my own replica
+      # applies them when they are delivered, like the others')
+      for cmd in cmds:
+        # Wait some random time between successive messages
+        time.sleep(random.randrange(10,100)/1000)
+        mcast.multicast(cmd)
 
-  logList = mcast.delivered_log()
-  st = mcast.stats()
-  print('Round ' + str(roundNumber) + ' finished: ' + str(len(logList)) + ' messages delivered, ' +
-        str(st['retransmissions']) + ' retransmissions, ' + str(st['duplicates']) + ' duplicates discarded, ' +
-        str(st['gaps']) + ' gaps detected, ' + str(st['held_back']) + ' held back')
+      # Tell all processes that I have no more messages to send (and how many I sent)
+      mcast.end_round()
 
-  # Write log file
-  logFile = open('logfile'+str(myself)+'.log', 'w')
-  logFile.writelines(str(logList))
-  logFile.close()
+      # Wait until I received everything (or timeout), and everyone acknowledged everything I
+      # sent (or timeout; wait_acked prints the pending sends on timeout)
+      timedOut = not mcast.wait_complete(ROUND_TIMEOUT)
+      if not timedOut:
+        mcast.wait_acked(ROUND_TIMEOUT)
 
-  sendLog(logList)
+    if timedOut:
+      # Do not hang: send the partial log so that the verification reports the loss
+      print('ERROR: round ' + str(roundNumber) + ' timed out after ' + str(ROUND_TIMEOUT) + ' s: ' +
+            mcast.describe_missing())
+
+    logList = mcast.delivered_log()
+    st = mcast.stats()
+    print('Round ' + str(roundNumber) + ' finished: ' + str(len(logList)) + ' messages delivered, ' +
+          str(st['retransmissions']) + ' retransmissions, ' + str(st['duplicates']) + ' duplicates discarded, ' +
+          str(st['gaps']) + ' gaps detected, ' + str(st['held_back']) + ' held back')
+
+    # Report of the replica (C2). Its log is taken from the results, under bankLock, so that it
+    # always matches the balances (mcast.delivered_log() cannot be called holding bankLock).
+    with bankLock:
+      report = build_report(myself, [(s, k) for (s, k, _) in results], results, bank)
+      balances = bank.balances()
+    refused = sum(1 for (_, _, r) in report['results'] if r == RECUSADO)
+    print('Replica ' + str(myself) + ' round ' + str(roundNumber) + ': hash=' + report['hash'][:12] +
+          ' A=' + format_reais(balances['A']) + ' B=' + format_reais(balances['B']) +
+          ' recusados=' + str(refused))
+
+    # Write log file (list of (sender, seq), read by tests/check_logs.py)
+    logFile = open('logfile'+str(myself)+'.log', 'w')
+    logFile.writelines(str(logList))
+    logFile.close()
+
+    # Report of this round (C2), one file per round
+    with open('logfile' + str(myself) + '-r' + str(roundNumber) + '.json', 'w') as reportFile:
+      json.dump(report, reportFile)
+
+    # Metric 3 (#7) does not exist yet: the comparison server still gets the old list
+    sendLog(logList)
+
+if __name__ == '__main__':
+  main()

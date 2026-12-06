@@ -541,3 +541,63 @@ netconfig.py             IP que o peer registra (get_public_ip)
   agora pede a lista primeiro, porque `start_round` recebe os peers. Mensagens da rodada nova que
   cheguem durante essa chamada RPC são descartadas sem ACK e retransmitidas, como já acontecia
   com quem recebia o sinal de início mais tarde.
+
+## Parte 2 — #5 aplicação: banco replicado (parte 1)
+
+### O que era
+O peer enviava `DATA` com payload vazio (`multicast({})`) e o `on_deliver` só imprimia
+`Message k from process s`. As mensagens não tinham significado: não havia como ver que réplicas
+que recebem os mesmos comandos em ordens diferentes terminam em estados diferentes.
+
+### Por que era problema
+O objetivo da Parte 2 é tornar visível e mensurável que FIFO por remetente não basta para uma
+máquina de estados replicada. Para isso cada peer precisa ser uma réplica que aplica comandos na
+ordem em que os recebe e expõe o estado final (saldos e hash).
+
+### O que mudou
+- **`peerCommunicatorUDP.py` — réplica do banco:**
+  - `bank = Bank()`, `results` (lista de `(sender, seq, resultado)`) e uma trava própria
+    `bankLock`. `onDeliver(sender, seq, payload)` roda na thread receptora: aplica o comando com
+    `bank.apply(payload)` e guarda o resultado. A linha de log passa a ser
+    `Message k from process s: OK|RECUSADO|INVALIDO`.
+  - A cada rodada: `bank.reset()` e `results.clear()` **antes** de `start_round` (o `DATA` da
+    rodada nova só é entregue depois dele); `cmds = workload.generate(WORKLOAD_SEED, rodada,
+    myself, nMsgs, WORKLOAD)`; depois dos `READY`, o mesmo sleep aleatório de antes e
+    `multicast(cmd)` para cada comando. O próprio peer aplica seus comandos quando eles são
+    entregues a ele, como os dos outros (não há atalho local).
+  - `build_report(myself, log, results, bank)`: monta o relatório C2 (`peer`, `log`,
+    `results`, `balances` como string, `hash` = `bank.state_hash()`). O `log` do relatório é
+    tirado de `results` sob `bankLock`, para sempre corresponder aos saldos
+    (`mcast.delivered_log()` não pode ser chamado com `bankLock` adquirida: a camada de entrega
+    chama `onDeliver` com a trava da rodada, então a ordem das travas seria invertida).
+  - Fim da rodada: imprime `Replica <ID> round <N>: hash=<12 primeiros> A=<reais> B=<reais>
+    recusados=<k>` (reais no formato `1.020,10`, função `format_reais`) e grava
+    `logfile<ID>-r<N>.json` com o relatório. O `logfile<ID>.log` continua igual (usado por
+    `tests/check_logs.py`, que só lê `logfile*.log`).
+  - **O comparisonServer ainda recebe a lista antiga** `[(sender, seq), ...]` via `sendLog`: a
+    Métrica 3 (#7) ainda não existe. O envio do relatório C2 fica para a segunda parte da #5.
+  - `WORKLOAD` (`random` | `tanenbaum`, padrão `random`) e `WORKLOAD_SEED` (padrão 42) lidos do
+    ambiente; um `WORKLOAD` inválido encerra o peer na partida com mensagem clara (antes o
+    `workload.generate` cairia silenciosamente no modo `random`).
+  - **Partida em `main()`:** a criação do servidor XML-RPC, `mcast.start()`, o registro e o laço
+    de rodadas foram para `main()` (`if __name__ == '__main__'`), sem mudança de comportamento.
+    Antes, importar o módulo abria a porta TCP e entrava no laço, o que impedia testar
+    `build_report` sem rede.
+- **`docker-compose.yml`:** serviço `peer` repassa `WORKLOAD: ${WORKLOAD:-random}` e
+  `WORKLOAD_SEED: ${WORKLOAD_SEED:-42}`.
+- **`tests/test_peer.py` (novo, sem rede):** campos do relatório, saldos como string, hash igual
+  ao `Bank.state_hash()`, relatório serializável em JSON, mesma lista de comandos em outra ordem
+  dá outro hash, relatório não muda com entregas posteriores, `format_reais`.
+
+### Resultado (Docker Compose, 6 peers, `WORKLOAD=tanenbaum`, `NETEM="delay 50ms 40ms"`, 5 rodadas de 1 msg)
+Nas 5 rodadas houve dois hashes diferentes entre as réplicas, com a conta A em R$ 1.111,00
+(`DEPOSITAR` antes de `JUROS`) ou R$ 1.110,00 (`JUROS` antes) e a conta B igual em todas
+(R$ 1.004,00: os depósitos em B comutam). A réplica 0 sempre terminou com 1.111,00 e a réplica 1
+com 1.110,00: a mensagem de um peer para si mesmo não passa pela interface `eth0`, então não sofre
+o atraso do netem e chega antes da do outro remetente.
+
+### Observação
+Se uma rodada termina por timeout, uma entrega atrasada da rodada antiga ainda pode chegar antes
+do `start_round` seguinte e ser aplicada ao banco já zerado (o `on_deliver` não recebe o número
+da rodada). No caminho normal isso não acontece: `wait_complete` só retorna depois de todas as
+entregas da rodada, e o timeout já é reportado como `ERROR`.
