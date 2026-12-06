@@ -35,12 +35,16 @@ class Base(unittest.TestCase):
 	def receive(self, msg, ip='10.0.0.2'):
 		self.handler.handleMessage(transport.decode(transport.encode(msg)), (ip, PEER_UDP_PORT))
 
-	def ack_all(self):
-		# Every peer acknowledges every message sent so far
+	def ack_all(self, source_ip=None):
+		# Every peer acknowledges every message sent so far (acker ID = peer that owns dest IP).
+		# source_ip, if set, is the UDP packet source (may differ from the registered IP).
+		peer_by_ip = {ip: i for (i, ip) in PEERS}
 		for (msg, (ip, _)) in sent(self.mc):
 			if msg[0] != 'ACK':
-				ack = ('ACK', msg[1], 9, msg[0], msg[2], msg[3] if msg[0] == 'DATA' else -1)
-				self.handler.handleAck(ack, (ip, PEER_UDP_PORT))
+				acker = peer_by_ip[ip]
+				ack = ('ACK', msg[1], acker, msg[0], msg[2], msg[3] if msg[0] == 'DATA' else -1)
+				pkt_ip = source_ip if source_ip is not None else ip
+				self.handler.handleAck(ack, (pkt_ip, PEER_UDP_PORT))
 
 
 class TestSend(Base):
@@ -63,6 +67,19 @@ class TestSend(Base):
 		self.assertFalse(self.mc.wait_acked(0.01))
 		self.ack_all()
 		self.assertTrue(self.mc.wait_acked(0.01))
+
+	def test_ack_matched_by_acker_id_not_packet_source_ip(self):
+		# AWS-like: ACK packet source is a public IP; pending key used the registered private IP.
+		self.mc.multicast(CMD0)
+		self.assertFalse(self.mc.wait_acked(0.01))
+		self.ack_all(source_ip='203.0.113.50')
+		self.assertTrue(self.mc.wait_acked(0.01))
+
+	def test_ack_sent_to_registered_sender_ip_not_packet_source(self):
+		# Message arrives from a public source IP; ACK must go to peerAddrs[sender].
+		self.receive(('DATA', 1, 1, 0, CMD0), ip='198.51.100.9')
+		acks = [(m, d) for (m, d) in sent(self.mc) if m[0] == 'ACK']
+		self.assertEqual(acks, [(['ACK', 1, 0, 'DATA', 1, 0], ('10.0.0.2', PEER_UDP_PORT))])
 
 	def test_new_round_resets_seq(self):
 		self.mc.multicast(CMD0)

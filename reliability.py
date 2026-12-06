@@ -24,8 +24,8 @@ def make_ack(msg, acker):
 
 
 def key_from_ack(ack, dest):
-  # Pending key acknowledged by `ack`; dest = address the ACK came from (the original destination).
-  # Same format as pending_key(dest, msg) for the acknowledged msg.
+  # Pending key acknowledged by `ack`; dest = registered IP of the acker (peer list), not the
+  # packet source address. Same format as pending_key(dest, msg) for the acknowledged msg.
   (_, rnd, _acker, acked_kind, sender, seq) = ack
   return (dest, acked_kind, rnd, sender, seq)
 

@@ -215,17 +215,32 @@ class MsgHandler(threading.Thread):
       self.handleMessage(msg, addr)
 
   def handleAck(self, msg, addr):
-    # ('ACK', round, acker, ackedKind, sender, seq): the acker is the destination of the original
+    # ('ACK', round, acker, ackedKind, sender, seq): match by acker ID → registered IP of the
+    # round peer list. Never use addr[0] (AWS: public source vs private registered IP).
     mc = self.mc
+    acker = msg[2]
+    with mc.roundLock:
+      r = mc.currentRound
+      if r is None or acker < 0 or acker >= len(r.peerAddrs):
+        print('Discarded ACK with invalid acker ' + str(acker) + ' from ', addr)
+        return
+      dest = r.peerAddrs[acker]
     with mc.pendingCond:
-      if mc.pending.ack(key_from_ack(msg, addr[0])) and mc.pending.empty():
+      if mc.pending.ack(key_from_ack(msg, dest)) and mc.pending.empty():
         mc.pendingCond.notify_all()
 
-  def sendAck(self, msg, addr, myself):
+  def sendAck(self, msg, myself, peerAddrs):
+    # ACK the original sender at their registered IP (peerAddrs[sender]), not the packet
+    # source address (NAT / AWS public vs private).
     ack = make_ack(msg, myself)
+    sender = msg[2]
+    if sender < 0 or sender >= len(peerAddrs):
+      print('Cannot ACK: invalid sender ' + str(sender))
+      return
+    dest = peerAddrs[sender]
     # ACKs go to the receive port of the sender (handled by its receiver thread)
     # (sent directly, without netsim, as before: transport.send would also apply netsim to ACKs)
-    self.mc.sendSocket.sendto(transport.encode(ack), (addr[0], PEER_UDP_PORT))
+    self.mc.sendSocket.sendto(transport.encode(ack), (dest, PEER_UDP_PORT))
 
   def handleMessage(self, msg, addr):
     kind = msg[0]
@@ -239,7 +254,7 @@ class MsgHandler(threading.Thread):
         # Future round (the sender got its start signal before us): no ACK, so the sender
         # keeps retransmitting until we enter that round
         return
-      self.sendAck(msg, addr, r.myself)
+      self.sendAck(msg, r.myself, r.peerAddrs)
       if which == 'past':
         # Retransmission of an old round whose ACK was lost: the ACK above stops it
         print('Discarded ' + kind + ' from process ' + str(sender) + ' of old round ' + str(rnd))
