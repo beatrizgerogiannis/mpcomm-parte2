@@ -34,9 +34,16 @@ def restore_log(log):
 class ComparisonService:
 	def __init__(self):
 		self.logs = []
+		self.reports = []
 
 	def submitLog(self, log):
-		self.logs.append(restore_log(log))
+		# C2 report (dict) or the legacy list of (sender, seq). Metrics 1 and 2 always
+		# see the (sender, seq) list; the report itself is kept for Metric 3.
+		if isinstance(log, dict):
+			self.logs.append(restore_log(log['log']))
+			self.reports.append(log)
+		else:
+			self.logs.append(restore_log(log))
 		print('Received log from peer')
 		return True
 
@@ -101,6 +108,7 @@ def waitForLogsAndCompare(N_MSGS):
 	# One submitLog call per peer. The listening socket is already open, so a
 	# peer that finishes during startPeers queues until handle_request runs.
 	comparisonService.logs = []
+	comparisonService.reports = []
 	while len(comparisonService.logs) < N:
 		server.handle_request()
 	msgs = comparisonService.logs
@@ -134,6 +142,11 @@ def waitForLogsAndCompare(N_MSGS):
 	print('  Found ' + str(unordered) + ' unordered message rounds')
 	print('  (Demonstration: FIFO order != Total order. Messages from different senders')
 	print('   may be delivered in different orders across peers without violating FIFO.)\n')
+
+	# Legacy rounds send only the (sender, seq) list. Metric 3 runs when every peer
+	# of this round sent a C2 report, so Metrics 1 and 2 stay as they are otherwise.
+	if comparisonService.reports and len(comparisonService.reports) == len(msgs):
+		print_replica_consistency(comparisonService.reports)
 
 def check_fifo_and_completeness(logs, n_msgs, n_peers=None):
 	"""
@@ -216,7 +229,68 @@ def count_unordered_rounds(logs):
 	return unordered
 
 
+def compare_replicas(reports):
+	# Group C2 reports by state hash. balances may arrive as strings (xmlrpc has no
+	# integer above 2^31-1). A (sender, seq) counts as divergent only when replicas
+	# that delivered it disagree on the result; a command seen by one replica does not.
+	grouped = {}
+	for report in reports:
+		digest = report['hash']
+		balances = {account: int(report['balances'][account]) for account in sorted(report['balances'])}
+		group = grouped.get(digest)
+		if group is None:
+			grouped[digest] = {'hash': digest, 'peers': [report['peer']], 'balances': balances}
+		else:
+			group['peers'].append(report['peer'])
+
+	groups = list(grouped.values())
+	for group in groups:
+		group['peers'] = sorted(group['peers'])
+	groups.sort(key=lambda group: (group['peers'][0], group['hash']))
+
+	balance_diffs = {}
+	accounts = sorted({account for group in groups for account in group['balances']})
+	for account in accounts:
+		values = [group['balances'][account] for group in groups if account in group['balances']]
+		balance_diffs[account] = max(values) - min(values)
+
+	outcomes = {}
+	for report in reports:
+		local = {}
+		for entry in report['results']:
+			local[(entry[0], entry[1])] = entry[2]
+		for key, result in local.items():
+			outcomes.setdefault(key, set()).add(result)
+	divergent_commands = sum(1 for values in outcomes.values() if len(values) > 1)
+
+	return {
+		'consistent': len(groups) <= 1 and divergent_commands == 0,
+		'groups': groups,
+		'balance_diffs': balance_diffs,
+		'divergent_commands': divergent_commands,
+	}
+
+
+def print_replica_consistency(reports):
+	# FIFO does not give total order, so replicas may diverge. That is reported as
+	# DIVERGENT, never as ERROR or WARNING.
+	result = compare_replicas(reports)
+	print('\n=== Metric 3: Replica consistency ===')
+	if result['consistent']:
+		print('  CONSISTENT')
+	else:
+		print('  DIVERGENT')
+	for group in result['groups']:
+		print('  peers ' + str(group['peers']) + ' hash ' + group['hash'] +
+			' balances ' + str(group['balances']))
+	parts = [account + '=' + str(result['balance_diffs'][account]) for account in sorted(result['balance_diffs'])]
+	print('  Balance diff: ' + ' '.join(parts))
+	print('  Commands with different results: ' + str(result['divergent_commands']))
+	return result
+
+
 if __name__ == "__main__":
+	check_required('SERVER_ADDR', 'GROUPMNGR_ADDR')
 	server = ReusableSimpleXMLRPCServer(
 		('0.0.0.0', SERVER_PORT),
 		allow_none=True,

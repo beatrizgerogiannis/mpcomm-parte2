@@ -6,7 +6,7 @@ Na Parte 1 as mensagens do multicast não tinham conteúdo: cada peer só regist
 
 Integrantes: Beatriz Gerogiannis, Geovanne e Matheus.
 
-**Estado desta versão do texto.** Já estão no código: JSON no transporte (#2), camada de entrega `multicast.py` (#3), `bank.py` (#4), `workload.py` (#6) e o peer como réplica do banco (primeira parte da #5). Ainda em aberto, e citados abaixo pelo número da issue: envio do relatório C2 ao comparisonServer (segunda parte da #5), Métrica 3 (#7), ID estável no GroupMngr (#8), modo interativo que espera os N peers (#9), evidências (#10), ACK casado por ID (#12), configuração 100% por variáveis de ambiente (#15) e scripts de execução em máquinas diferentes (#16).
+**Estado desta versão do texto.** Já estão no código: JSON no transporte (#2), camada de entrega `multicast.py` (#3), `bank.py` (#4), o peer como réplica do banco com envio do relatório C2 (#5), `workload.py` (#6), Métrica 3 (#7), configuração 100% por variáveis de ambiente (#15) e scripts e guia de execução em máquinas diferentes (#16). As evidências da divergência (#10) foram geradas antes da junção das branches e serão refeitas. Ainda em aberto, e citados abaixo pelo número da issue: ID estável no GroupMngr (#8), modo interativo que espera os N peers (#9) e ACK casado por ID (#12).
 
 ## Aplicação: banco replicado
 
@@ -126,7 +126,7 @@ Sem atraso e jitter, a rede do Docker local entrega quase tudo na ordem de envio
 |---|---|---|
 | 1. FIFO e perdas | `check_fifo_and_completeness` no comparisonServer; [tests/check_logs.py](tests/check_logs.py) | para cada remetente, a réplica entregou exatamente `0 .. nMsgs-1`, sem duplicata e em ordem crescente |
 | 2. Ordem total (métrica antiga) | `count_unordered_rounds` no comparisonServer | quantas posições dos logs diferem do log do peer 0 |
-| 3. Consistência das réplicas (#7, em aberto) | comparisonServer, a partir dos relatórios C2 | se as réplicas terminaram no mesmo estado (`hash`) e, se não, a diferença de saldos; divergência sai como `DIVERGENT` |
+| 3. Consistência das réplicas (#7) | `compare_replicas` no comparisonServer, a partir dos relatórios C2 | agrupa as réplicas pelo `hash`; por conta, a diferença de saldo entre os grupos (`max - min`); quantos `(remetente, seq)` tiveram resultado diferente entre as réplicas que os aplicaram. Imprime `CONSISTENT` ou `DIVERGENT` |
 
 A Métrica 2 mede ordem, não estado. Duas réplicas podem ter ordens diferentes e o mesmo saldo (por exemplo, os depósitos em B do modo `tanenbaum`), então uma Métrica 2 alta não prova divergência. Isso só a Métrica 3 mostra. O resultado esperado desta parte é Métrica 1 OK e Métrica 3 `DIVERGENT` na mesma rodada. A divergência é esperada e sai como `DIVERGENT`, nunca como `ERROR` ou `WARNING`.
 
@@ -145,7 +145,9 @@ A Métrica 2 mede ordem, não estado. Duas réplicas podem ter ordens diferentes
 - `balances`: saldos em centavos, como string, porque o XML-RPC só tem inteiro de 32 bits;
 - `hash`: `sha256(json.dumps({conta: saldo}, sort_keys=True, separators=(',', ':')))`, o mesmo em qualquer máquina para o mesmo estado.
 
-Hoje o peer grava esse relatório em `logs/logfile<ID>-r<N>.json` (um arquivo por rodada) e imprime `Replica <ID> round <N>: hash=<12 primeiros> A=<saldo> B=<saldo> recusados=<k>`. O comparisonServer ainda recebe a lista antiga `[(remetente, seq), ...]`. O envio do relatório por `submitLog` é a segunda parte da #5, e o `submitLog` vai continuar aceitando a lista antiga, usada pelas Métricas 1 e 2. O `logs/logfile<ID>.log` (lista `(remetente, seq)` da última rodada) continua existindo porque o `check_logs.py` o lê.
+O peer grava esse relatório em `logs/logfile<ID>-r<N>.json` (um arquivo por rodada), imprime `Replica <ID> round <N>: hash=<12 primeiros> A=<saldo> B=<saldo> recusados=<k>` e o envia ao comparisonServer com `submitLog(report)`. O comparisonServer tira do `log` do relatório a lista `(remetente, seq)` das Métricas 1 e 2 e, quando todos os peers da rodada mandaram relatório, calcula a Métrica 3 e imprime `=== Metric 3: Replica consistency ===`, `CONSISTENT` ou `DIVERGENT`, um grupo por `hash` com os saldos, `Balance diff: A=<centavos> B=<centavos>` e `Commands with different results: <k>`. O `submitLog` continua aceitando a lista antiga `[(remetente, seq), ...]`; nesse caso só as Métricas 1 e 2 são calculadas. O `logs/logfile<ID>.log` (lista `(remetente, seq)` da última rodada) continua existindo porque o `check_logs.py` o lê.
+
+O `log` e os `results` do relatório só têm as entregas da rodada da réplica: o peer zera o banco antes de entrar numa rodada nova, e uma entrega atrasada da rodada anterior que chegue nesse intervalo é ignorada (linha `Message k from process s of round R ignored: replica is in round N`).
 
 ## Como rodar localmente
 
@@ -198,7 +200,7 @@ Variáveis do experimento (repassadas pelo [docker-compose.yml](docker-compose.y
 | `AUTO_ROUNDS` | vazio (interativo) | rodadas automáticas, ex.: `20` ou `20,20` |
 | `N_PEERS` | 6 | número de peers (réplicas) |
 | `WORKLOAD` | `random` | `random` ou `tanenbaum`; outro valor faz o peer sair na partida com mensagem |
-| `WORKLOAD_SEED` | 42 | semente do modo `random` |
+| `WORKLOAD_SEED` | 42 | semente do modo `random` (a mesma em todos os peers) |
 | `NETEM` | vazio | parâmetros do `tc netem`, ex.: `"delay 50ms 40ms"`, `"loss 10%"` |
 | `LOSS_RATE` | 0 | `netsim.py`: probabilidade de descartar cada envio (0 a 1) |
 | `DELAY_MS`, `JITTER_MS` | 0, 0 | `netsim.py`: atraso fixo e variação uniforme de ± `JITTER_MS` |
@@ -213,7 +215,9 @@ Variáveis do experimento (repassadas pelo [docker-compose.yml](docker-compose.y
 
 O sistema precisa rodar em máquinas separadas (nuvem), não só no Compose local. Por isso nenhum IP ou endereço pode ficar fixo no código, e nada pode depender do IP de origem de um pacote.
 
-**Topologia.** O GroupMngr e o comparisonServer podem ficar na mesma máquina ou em máquinas separadas. Cada peer precisa de uma máquina, porque as portas do peer são as mesmas para todos (o multicast envia para `(ip, 6789)` e o `start` vai para `(ip, 5679)`) e porque o GroupMngr identifica o peer pelo IP: dois peers no mesmo IP viram uma entrada só. A ordem de partida é GroupMngr, depois os peers, e por último o comparisonServer, que chama `start` em cada peer. O passo a passo e os scripts com `docker run --network host` são a #16 (em aberto).
+**Topologia.** O GroupMngr e o comparisonServer podem ficar na mesma máquina ou em máquinas separadas. Cada peer precisa de uma máquina, porque as portas do peer são as mesmas para todos (o multicast envia para `(ip, 6789)` e o `start` vai para `(ip, 5679)`) e porque o GroupMngr identifica o peer pelo IP: dois peers no mesmo IP viram uma entrada só. Com `AUTO_ROUNDS`, o comparisonServer espera até 60 s que os N peers se registrem no GroupMngr antes de chamar `start` em cada um; por isso os dois servidores podem subir primeiro e os peers depois. No modo interativo ele ainda não espera (#9): digite o número de mensagens só depois que todos os peers subirem.
+
+**Scripts e guia (#16).** Fora do Compose, em uma máquina ou em várias, o passo a passo está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). [scripts/run_servers.sh](scripts/run_servers.sh) constrói a imagem `mpcomm-parte2` e sobe o GroupMngr e o comparisonServer com `docker run --network host`. [scripts/run_peer.sh](scripts/run_peer.sh) sobe um peer por máquina, também com `--network host` (a porta UDP 6789 é a do host). Os dois saem com `ERROR:` se faltar `SERVER_ADDR` ou `GROUPMNGR_ADDR`, e repassam `N_PEERS`, `WORKLOAD` e `WORKLOAD_SEED`, que precisam ser iguais em todas as máquinas. `NETEM` no peer funciona, mas com `--network host` altera a interface do host (`NETEM_IFACE`, padrão `eth0`), e o script avisa antes. Uma prova local com servidores e um peer na mesma máquina (`N_PEERS=1`, loopback) está em [docs/evidencias/parte2-host-network.txt](docs/evidencias/parte2-host-network.txt).
 
 **Portas a liberar na entrada:**
 
@@ -224,7 +228,7 @@ O sistema precisa rodar em máquinas separadas (nuvem), não só no Compose loca
 | GroupMngr | TCP 5680 | `register`, `list`, `unregister`, `stop` |
 | cada peer | UDP 6789 | multicast entre peers (`READY`, `DATA`, `END`, ACK) |
 
-**Configuração (contrato C4).** A configuração-alvo é 100% por variáveis de ambiente:
+**Configuração (contrato C4, #15).** A configuração é 100% por variáveis de ambiente:
 
 | Variável | Tipo | Padrão |
 |---|---|---|
@@ -235,7 +239,7 @@ O sistema precisa rodar em máquinas separadas (nuvem), não só no Compose loca
 | `PEER_ADVERTISE_IP` | opcional | IP que o peer registra no GroupMngr, quando definido |
 | `PEER_IP_MODE` | opcional | `public` (consulta `api.ipify.org`) ou `local` (IP da própria máquina ou contêiner) |
 
-Hoje o [constMP.py](constMP.py) já lê `SERVER_ADDR`, `GROUPMNGR_ADDR` e `N_PEERS` do ambiente, mas ainda com um IP fixo como padrão. As portas são constantes, e [netconfig.py](netconfig.py) conhece só `PEER_IP_MODE`. Tirar o padrão fixo, fazer cada programa conferir as obrigatórias na partida (`constMP.check_required`), tornar as portas configuráveis e criar `PEER_ADVERTISE_IP` é a #15 (em aberto).
+[constMP.py](constMP.py) lê tudo do ambiente. Endereço ausente ou em branco vira `None`, e o import não falha (os testes importam o módulo sem as variáveis). Cada programa chama `constMP.check_required(...)` ao começar: o comparisonServer e o peer exigem `SERVER_ADDR` e `GROUPMNGR_ADDR` e saem com `ERROR: required environment variable(s) not set: ...` se faltar alguma; o peer faz isso no começo de `main()`, antes de abrir as portas. O GroupMngr só escuta e não exige endereço. [netconfig.py](netconfig.py) escolhe o IP que o peer registra: `PEER_ADVERTISE_IP`, se definida; senão `PEER_IP_MODE=public` (padrão, consulta o ipify) ou `local` (nome da máquina). Outro valor de `PEER_IP_MODE` encerra o peer com `ERROR:`. Na nuvem, `PEER_ADVERTISE_IP` com o IP privado da VM é o caminho certo: atrás de NAT, o IP público não recebe o UDP dos outros peers.
 
 **IP público × privado e o ACK casado por ID (#12).** O peer registra um IP no GroupMngr (por padrão o público) e os outros enviam para esse IP. Numa nuvem, esse IP não é necessariamente o IP de origem que os outros veem nos pacotes dele. A máquina costuma conhecer só o IP privado, o provedor traduz o endereço (NAT), e o tráfego dentro da mesma rede privada, ou um contêiner atrás da ponte do Docker, pode aparecer com outro endereço.
 
@@ -245,9 +249,13 @@ Hoje o ACK é casado pelo IP de origem do pacote: a pendência é guardada com o
 
 PENDENTE: preencher com docs/evidencias/
 
+Material já existente, gerado antes da junção das branches (integração do peer da main, commit `88d052b` com árvore suja, semente antiga de padrão 1): [parte2-sem-netem.txt](docs/evidencias/parte2-sem-netem.txt), [parte2-netem.txt](docs/evidencias/parte2-netem.txt) e [parte2-tanenbaum.txt](docs/evidencias/parte2-tanenbaum.txt). Os cenários `random` precisam ser gerados de novo com o código atual (`WORKLOAD_SEED` padrão 42).
+
 ## Demonstração na nuvem
 
 PENDENTE: preencher com docs/evidencias/
+
+O roteiro está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). A única execução fora do Compose até agora é a prova local com `--network host` e um peer ([parte2-host-network.txt](docs/evidencias/parte2-host-network.txt)), que não é nuvem.
 
 ## Melhorias do código-base
 
@@ -257,8 +265,11 @@ O registro completo, com o que era, por que era problema e o que mudou, está em
 - **JSON no lugar de `pickle` (#2).** `pickle.loads` sobre bytes da rede executa código arbitrário, e uma tupla mal formada só falhava lá dentro do protocolo. [transport.py](transport.py) codifica em JSON, valida tipo e número de campos de cada mensagem (uma mensagem inválida é descartada com aviso, sem derrubar a thread receptora) e recusa no envio uma mensagem maior que 1024 bytes, em vez de deixá-la chegar truncada. O `DATA` ganhou a 5ª posição, o `payload`.
 - **Banco (#4).** [bank.py](bank.py), lógica pura e só com inteiros: `apply` nunca lança exceção, e `state_hash` segue o C2.
 - **Carga (#6).** [workload.py](workload.py), lógica pura: modos `random` (reproduzível por semente, rodada e peer) e `tanenbaum`.
-- **Peer como réplica (#5, primeira parte).** O peer aplica cada entrega no banco, sob uma trava própria. O estado é zerado antes de cada rodada, e o relatório C2 é gravado por rodada em `logfile<ID>-r<N>.json`. Um `WORKLOAD` inválido encerra o peer na partida.
-- **Partida do peer em `main()` (#5).** Importar o módulo abria a porta TCP e entrava no laço de rodadas, o que impedia testar o peer sem rede. Agora tudo isso está em `main()`, e [tests/test_peer.py](tests/test_peer.py) testa o relatório sem rede.
+- **Peer como réplica (#5).** O peer aplica cada entrega no banco, sob uma trava própria. O estado é zerado antes de cada rodada, e uma entrega atrasada da rodada anterior é ignorada em vez de cair no banco já zerado. O relatório C2 é gravado por rodada em `logfile<ID>-r<N>.json` e enviado ao comparisonServer por `submitLog`. Um `WORKLOAD` inválido encerra o peer na partida.
+- **Partida do peer em `main()` (#5).** Importar o módulo abria a porta TCP e entrava no laço de rodadas, o que impedia testar o peer sem rede. Agora tudo isso está em `main()`, e [tests/test_peer.py](tests/test_peer.py) testa o relatório, a guarda de rodada e o envio sem rede.
+- **Métrica 3 (#7).** O comparisonServer compara o estado final das réplicas (hash, diferença de saldo, comandos com resultado diferente). Antes só media ordem, e a divergência do estado não aparecia em lugar nenhum.
+- **Sem endereço fixo (#15).** `SERVER_ADDR` e `GROUPMNGR_ADDR` caíam num IP fixo de uma máquina na nuvem quando faltavam, e as portas eram constantes. Agora tudo vem do ambiente, e a falta de um endereço obrigatório encerra o programa na partida com mensagem clara.
+- **Execução sem Compose (#16).** Scripts `run_servers.sh` e `run_peer.sh` com `--network host` e o guia [docs/execucao-distribuida.md](docs/execucao-distribuida.md).
 
 Cada módulo novo tem testes de unidade sem rede em [tests/](tests/).
 
@@ -268,7 +279,7 @@ Cada módulo novo tem testes de unidade sem rede em [tests/](tests/).
 - **ID = posição na lista do GroupMngr.** O comparisonServer numera os peers pela ordem de `list()`, e o peer monta a tabela ID → IP com a mesma lista. Se a lista mudar de ordem entre rodadas, o mesmo processo pode receber outro ID. O ID estável é a #8.
 - **Peer que reinicia trava os outros.** O processo novo começa da rodada 1, enquanto os outros estão numa rodada adiante. As mensagens dele são tratadas como de rodada passada, e os outros esperam o `READY` dele até o `ROUND_TIMEOUT_S` (120 s), quando a rodada termina com `ERROR`.
 - **Sem autenticação.** O XML-RPC (5678, 5679, 5680) e o UDP 6789 aceitam qualquer um que alcance a porta: dá para registrar um peer falso, chamar `start`, `stop` ou `submitLog`, ou injetar comandos no banco. O JSON validado impede execução de código, mas não impede um pacote forjado. Na nuvem, restrinja as portas aos IPs do grupo.
-- **Entrega atrasada após timeout.** Se uma rodada termina por timeout, uma entrega atrasada da rodada antiga ainda pode chegar antes do `start_round` seguinte e ser aplicada ao banco já zerado, porque o `on_deliver` não recebe o número da rodada. No caminho normal isso não acontece, e o timeout já sai como `ERROR` (ver o fim da seção #5 do [CHANGES.md](CHANGES.md)).
+- **A guarda de rodada lê a camada de entrega.** O `on_deliver` não recebe o número da rodada, então o peer descobre a rodada da entrega lendo `mcast.currentRound`. Uma camada de entrega nova (Parte 3) precisa expor a rodada que está entregando, ou passar a entregá-la no callback (ver a seção #5 do [CHANGES.md](CHANGES.md)).
 - **ACK casado por IP de origem** até a #12, com o problema descrito em [Execução em máquinas diferentes](#execução-em-máquinas-diferentes).
 - **Um datagrama por comando**, de até 1024 bytes codificado, o tamanho do `recvfrom`.
 - **Divergência por projeto.** Nada nesta parte coordena a ordem entre remetentes. Ordem total, ordem causal, sequenciador e relógios de Lamport são das Partes 3 e 4.

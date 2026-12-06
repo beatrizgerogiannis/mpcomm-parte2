@@ -28,14 +28,35 @@ myIpAddr = None
 # lock when it calls onDeliver, which takes bankLock; so never call mcast while holding bankLock.
 bank = Bank()
 results = []   # (sender, seq, result) of the current round, in delivery order
+replicaRound = None   # round whose commands the replica applies (set by reset_replica)
 bankLock = threading.Lock()
 
-# Called by the delivery layer for every message, in FIFO order per sender
-def onDeliver(sender, seq, payload):
+# Zeroes the replica for a new round. Called BEFORE mcast.start_round: until then the delivery
+# layer is still in the previous round, and onDeliver ignores what it still delivers from it.
+def reset_replica(roundNumber):
+  global replicaRound
   with bankLock:
-    result = bank.apply(payload)
-    results.append((sender, seq, result))
-  print('Message ' + str(seq) + ' from process ' + str(sender) + ': ' + result)
+    bank.reset()
+    results.clear()
+    replicaRound = roundNumber
+
+# Called by the delivery layer for every message, in FIFO order per sender. A delivery of a round
+# other than the replica's (a late command of the previous round, delivered after reset_replica
+# and before start_round) is ignored: it must not change the state of the new round.
+def onDeliver(sender, seq, payload):
+  delivering = mcast.currentRound   # the receiver thread holds the round lock while calling us
+  deliveringRound = delivering.number if delivering is not None else None
+  with bankLock:
+    sameRound = deliveringRound is not None and deliveringRound == replicaRound
+    if sameRound:
+      result = bank.apply(payload)
+      results.append((sender, seq, result))
+    replicaNow = replicaRound
+  if sameRound:
+    print('Message ' + str(seq) + ' from process ' + str(sender) + ': ' + result)
+  else:
+    print('Message ' + str(seq) + ' from process ' + str(sender) + ' of round ' + str(deliveringRound) +
+          ' ignored: replica is in round ' + str(replicaNow))
 
 mcast = ReliableFifoMulticast(N, onDeliver)
 
@@ -47,6 +68,12 @@ def build_report(myself, log, results, bank):
           'results': [[s, k, r] for (s, k, r) in results],
           'balances': {conta: str(saldo) for (conta, saldo) in bank.balances().items()},
           'hash': bank.state_hash()}
+
+# Report of the replica as it is now. Its log is taken from the results, under bankLock, so that
+# it always matches the balances (mcast.delivered_log() cannot be called holding bankLock).
+def current_report(myself):
+  with bankLock:
+    return build_report(myself, [(s, k) for (s, k, _) in results], results, bank)
 
 # Cents -> reais in the Brazilian format: 102010 -> '1.020,10'
 def format_reais(cents):
@@ -124,11 +151,11 @@ def getListOfPeers():
   print ('Got list of peers: ', PEERS)
   return PEERS
 
-# Body moved unchanged from the end of the old MsgHandler.run()
-def sendLog(logList):
-  # The comparison server receives the log by RPC. The round logic above stays as on main.
-  print('Sending the list of messages to the server for comparison...')
-  comparisonProxy().submitLog(logList)
+def sendLog(report):
+  # C2 report (dict). The comparison server reads report["log"] for Metrics 1 and 2 and the
+  # whole report for Metric 3.
+  print('Sending the replica report to the server for comparison...')
+  comparisonProxy().submitLog(report)
 
 # Function to wait for the start signal from the comparison server:
 def waitToStart():
@@ -138,6 +165,9 @@ def waitToStart():
 
 def main():
   global peerServer, PEERS
+  # Missing addresses must fail before any port is bound (here, not at import: the tests import
+  # this module without them)
+  check_required('SERVER_ADDR', 'GROUPMNGR_ADDR')
   if WORKLOAD not in WORKLOAD_MODES:
     print('Invalid WORKLOAD ' + repr(WORKLOAD) + ': use one of ' + ', '.join(WORKLOAD_MODES))
     sys.exit(1)
@@ -171,10 +201,9 @@ def main():
     PEERS = getListOfPeers()
 
     # The state of the replica is zeroed every round. Before start_round: DATA of the new round
-    # is only delivered after it, so no command of this round finds the old state.
-    with bankLock:
-      bank.reset()
-      results.clear()
+    # is only delivered after it, so no command of this round finds the old state, and a late
+    # delivery of the previous round in between is ignored by onDeliver.
+    reset_replica(roundNumber)
     cmds = workload.generate(WORKLOAD_SEED, roundNumber, myself, nMsgs, WORKLOAD)
 
     # New round (messages of other rounds are no longer accepted) and handshakes to all peers
@@ -212,11 +241,9 @@ def main():
           str(st['retransmissions']) + ' retransmissions, ' + str(st['duplicates']) + ' duplicates discarded, ' +
           str(st['gaps']) + ' gaps detected, ' + str(st['held_back']) + ' held back')
 
-    # Report of the replica (C2). Its log is taken from the results, under bankLock, so that it
-    # always matches the balances (mcast.delivered_log() cannot be called holding bankLock).
-    with bankLock:
-      report = build_report(myself, [(s, k) for (s, k, _) in results], results, bank)
-      balances = bank.balances()
+    # Report of the replica (C2), with the log that matches its balances
+    report = current_report(myself)
+    balances = {conta: int(saldo) for (conta, saldo) in report['balances'].items()}
     refused = sum(1 for (_, _, r) in report['results'] if r == RECUSADO)
     print('Replica ' + str(myself) + ' round ' + str(roundNumber) + ': hash=' + report['hash'][:12] +
           ' A=' + format_reais(balances['A']) + ' B=' + format_reais(balances['B']) +
@@ -231,8 +258,8 @@ def main():
     with open('logfile' + str(myself) + '-r' + str(roundNumber) + '.json', 'w') as reportFile:
       json.dump(report, reportFile)
 
-    # Metric 3 (#7) does not exist yet: the comparison server still gets the old list
-    sendLog(logList)
+    # C2 report to the comparison server (Metrics 1, 2 and 3)
+    sendLog(report)
 
 if __name__ == '__main__':
   main()
