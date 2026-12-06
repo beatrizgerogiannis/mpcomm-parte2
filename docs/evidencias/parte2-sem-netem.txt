@@ -1,0 +1,84 @@
+=== NETEM='' AUTO_ROUNDS=20,20,20 WORKLOAD=random N=6 (2026-12-06 13:59:43, commit 88d052b dirty) ===
+command: WORKLOAD=random AUTO_ROUNDS=20,20,20 N_PEERS=6 scripts/run_scenario.sh ""
+NETEM='' código: 0
+--- comparisonServer ---
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  Peer log 3: OK
+  Peer log 4: OK
+  Peer log 5: OK
+  All peers delivered every message (0..19) without loss, duplicates, or FIFO violations.
+  Found 2 unordered message rounds
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  Peer log 3: OK
+  Peer log 4: OK
+  Peer log 5: OK
+  All peers delivered every message (0..19) without loss, duplicates, or FIFO violations.
+  Found 4 unordered message rounds
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  Peer log 3: OK
+  Peer log 4: OK
+  Peer log 5: OK
+  All peers delivered every message (0..19) without loss, duplicates, or FIFO violations.
+  Found 2 unordered message rounds
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+--- python3 tests/check_logs.py --since 1796576383 6 20 ---
+logs\logfile0.log: modified 2026-12-06 14:00:44
+logs\logfile0.log: 0 FIFO violations
+logs\logfile0.log: OK (120 entries)
+logs\logfile1.log: modified 2026-12-06 14:00:44
+logs\logfile1.log: 0 FIFO violations
+logs\logfile1.log: OK (120 entries)
+logs\logfile2.log: modified 2026-12-06 14:00:44
+logs\logfile2.log: 0 FIFO violations
+logs\logfile2.log: OK (120 entries)
+logs\logfile3.log: modified 2026-12-06 14:00:44
+logs\logfile3.log: 0 FIFO violations
+logs\logfile3.log: OK (120 entries)
+logs\logfile4.log: modified 2026-12-06 14:00:44
+logs\logfile4.log: 0 FIFO violations
+logs\logfile4.log: OK (120 entries)
+logs\logfile5.log: modified 2026-12-06 14:00:44
+logs\logfile5.log: 0 FIFO violations
+logs\logfile5.log: OK (120 entries)
+OK
+check_logs código: 0
+--- resumos por rodada, erros e avisos (peers e comparison, todas as rodadas) ---
+peer-6        | Round 1 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-4        | Round 1 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-2        | Round 1 finished: 120 messages delivered, 3 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 1 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 1 finished: 120 messages delivered, 4 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 1 finished: 120 messages delivered, 2 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-6        | Round 2 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-4        | Round 2 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 2 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-2        | Round 2 finished: 120 messages delivered, 3 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 2 finished: 120 messages delivered, 4 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 2 finished: 120 messages delivered, 1 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-4        | Round 3 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-6        | Round 3 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 3 finished: 120 messages delivered, 4 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-2        | Round 3 finished: 120 messages delivered, 3 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 3 finished: 120 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 3 finished: 120 messages delivered, 1 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+script código: 0

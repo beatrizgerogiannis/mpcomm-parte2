@@ -81,7 +81,7 @@ LOSS_RATE=0.1 DELAY_MS=20 JITTER_MS=10 AUTO_ROUNDS=20,20 docker compose up --bui
 
 No PowerShell o mesmo efeito é `$env:AUTO_ROUNDS="20"; $env:NETEM="loss 10%"; docker compose up --build --exit-code-from comparison`.
 
-Fora do Docker: defina `SERVER_ADDR`, `GROUPMNGR_ADDR` e `N_PEERS` (ou edite os padrões em `constMP.py`), suba `GroupMngr.py`, um `peerCommunicatorUDP.py` por peer e por último `comparisonServer.py`.
+Fora do Compose, em uma máquina ou em várias, o passo a passo está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). `SERVER_ADDR` e `GROUPMNGR_ADDR` são obrigatórias: o código não traz endereço padrão.
 
 Testes, sem Docker:
 
@@ -170,3 +170,21 @@ O sistema já com RPC, confiabilidade e FIFO foi rodado de novo com `NETEM` só 
 - [docs/evidencias/rpc-fifo-delay20-loss10.txt](docs/evidencias/rpc-fifo-delay20-loss10.txt) — `delay 20ms 10ms loss 10%`
 
 Nos dois o comparisonServer saiu com código 0, cada log tinha 120 mensagens, a métrica 1 passou nos seis peers nas duas rodadas e `check_logs.py` terminou OK. Apareceram retransmissão, duplicata descartada e mensagem retida na fila. A métrica 2 ficou entre 117 e 120. Não houve linha `ERROR` nem `WARNING`. O teste em nuvem não foi feito.
+
+## Divergência das réplicas
+
+Cada peer aplica o comando na ordem em que o entrega e envia o saldo no relatório. A métrica 1 continua sendo FIFO por remetente. A métrica 3 compara o hash desse saldo. FIFO não ordena remetentes diferentes, então as réplicas podem terminar diferentes: a linha é `DIVERGENT`, e não é `ERROR` nem `WARNING`.
+
+Seis peers. O cabeçalho de cada arquivo traz o commit e o comando.
+
+| Cenário | Arquivo | Rodadas | Métrica 1 | Rodadas divergentes |
+|---|---|---:|---|---:|
+| sem atraso nem perda, carga aleatória, 20 mensagens | [parte2-sem-netem.txt](docs/evidencias/parte2-sem-netem.txt) | 3 | OK nos 6 peers | 0 de 3 |
+| `delay 50ms 40ms loss 5%`, carga aleatória, 20 mensagens | [parte2-netem.txt](docs/evidencias/parte2-netem.txt) | 3 | OK nos 6 peers | 3 de 3 |
+| `WORKLOAD=tanenbaum`, `delay 50ms 40ms`, 1 mensagem | [parte2-tanenbaum.txt](docs/evidencias/parte2-tanenbaum.txt) | 5 | OK nos 6 peers | 2 de 5 |
+
+Sem netem a métrica 2 ainda marcou 2, 4 e 2 posições fora de ordem, mas o saldo final coincidiu nas três rodadas (`CONSISTENT`, diferença 0).
+
+Com atraso e 5% de perda, as três rodadas divergiram. A diferença entre réplicas chegou a 43545 centavos na conta A e 56283 na B. Comandos com resultado diferente: 13, 16 e 17.
+
+No cenário de Tanenbaum o peer 0 deposita R$ 100,00 em A e o peer 1 aplica 1% sobre A. As duas operações devolvem `OK`; a ordem é que muda o saldo, em 100 centavos. Isso apareceu em 2 das 5 rodadas (`Balance diff: A=100 B=0`). Nas outras três, todos entregaram na mesma ordem.

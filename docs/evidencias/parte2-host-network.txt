@@ -1,0 +1,114 @@
+=== host network N_PEERS=1 (2026-12-06 14:40:55, commit 88d052b) ===
+command: SERVER_ADDR=127.0.0.1 GROUPMNGR_ADDR=127.0.0.1 N_PEERS=1 AUTO_ROUNDS=1 WORKLOAD=random sh scripts/run_servers.sh
+command: PEER_ADVERTISE_IP=127.0.0.1 sh scripts/run_peer.sh
+Building mpcomm-parte2
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 390B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.1s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 33.77kB 0.0s done
+#4 DONE 0.0s
+
+#5 [1/6] FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#5 resolve docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 0.0s done
+#5 DONE 0.0s
+
+#6 [4/6] COPY requirements.txt .
+#6 CACHED
+
+#7 [2/6] RUN apt-get update     && apt-get install -y --no-install-recommends iproute2     && rm -rf /var/lib/apt/lists/*
+#7 CACHED
+
+#8 [3/6] WORKDIR /app
+#8 CACHED
+
+#9 [5/6] RUN pip install --no-cache-dir -r requirements.txt
+#9 CACHED
+
+#10 [6/6] COPY *.py ./
+#10 DONE 0.0s
+
+#11 exporting to image
+#11 exporting layers 0.1s done
+#11 exporting manifest sha256:55c0fb5180cad556fb2fc8231b04a92fa1b8993431a2ce880441f6b74f07cdce 0.0s done
+#11 exporting config sha256:048606ca83511e407b6d72305c83cc848d83ebaa20895d33955058c2291ce997 done
+#11 exporting attestation manifest sha256:00d6f152daf1d6e66ad33c28a01e84fcbf24e950ccaea462c12d281ab30021dd 0.0s done
+#11 exporting manifest list sha256:fb60ded0167151cba9a15d2ae7b997176803dfbe11041063202490df740d7af1 0.0s done
+#11 naming to docker.io/library/mpcomm-parte2:latest done
+#11 unpacking to docker.io/library/mpcomm-parte2:latest 0.0s done
+#11 DONE 0.2s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/nh605a7l4r4b7gvwcc33m69dt
+Starting group manager (mpcomm-groupmngr) and comparison server (mpcomm-comparison)
+ed866e1b2749ea2c7d27af9234313f2372a1975287cadb2c1d6e722da3f131aa
+23ba5caeb4614b52ff5558462af96a25ba31375918eb2c15be02c01d2d9cfab0
+Servers are up. Logs: docker logs -f mpcomm-groupmngr
+                     docker logs -f mpcomm-comparison
+Stop: docker rm -f mpcomm-groupmngr mpcomm-comparison
+Starting peer (mpcomm-peer) on host port UDP 6789
+bef1806f0a0d8a63cf775f235a80ab68c732b98d79f5019e35479d509decaaa3
+Peer is up. Logs: docker logs -f mpcomm-peer
+Stop: docker rm -f mpcomm-peer
+--- docker logs mpcomm-comparison ---
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['127.0.0.1']
+Peer process 0 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Log 0: 1 messages (expected 1)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 0 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0] hash 0e6de210771082c2cb0c7530d5df4cb16bf29e98b8d4239adc515e992f4feea5 balances {'A': 100000, 'B': 101820}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: all rounds done. Exiting.
+--- docker logs mpcomm-peer ---
+17:40:58 [netsim] Passthrough mode (all env vars at defaults). No simulation.
+Connecting to group manager:  ('127.0.0.1', 5680)
+My advertised IP address is: 127.0.0.1
+Registering with group manager:  {'ipaddr': '127.0.0.1', 'port': 6789}
+Handler is ready. Waiting for messages...
+Handler started
+Waiting for signal to start...
+I am up, and my ID is:  0
+Starting round 1
+Connecting to group manager:  ('127.0.0.1', 5680)
+Getting list of peers from group manager
+Got list of peers:  ['127.0.0.1']
+Sending handshake to  127.0.0.1
+Main Thread: Sent all handshakes. handShakeCount= --- Handshake received:  0
+0
+Main Thread: Received all handshakes. Sending data messages.
+Sent message 0
+Message 0 from process 0 OK
+Round 1 finished: 1 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+Sending the replica report to the server for comparison...
+Waiting for signal to start...
+--- docker logs mpcomm-groupmngr ---
+List of peers sent to server:  []
+List of peers sent to server:  []
+Registered peer:  {'ipaddr': '127.0.0.1', 'port': 6789}
+List of peers sent to server:  ['127.0.0.1']
+List of peers sent to server:  ['127.0.0.1']
+List of peers sent to server:  ['127.0.0.1']

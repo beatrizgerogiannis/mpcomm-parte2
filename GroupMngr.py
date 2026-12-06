@@ -101,4 +101,6 @@ def serverLoop():
 
 
 if __name__ == '__main__':
+  # This process only listens. The addresses are required by the programs that call it.
+  check_required()
   serverLoop()

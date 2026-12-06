@@ -54,6 +54,8 @@ services:
       <<: *common-env
       PEER_IP_MODE: local
       NETEM: ${NETEM:-}
+      WORKLOAD: ${WORKLOAD:-random}
+      SEED: ${SEED:-1}
       RETRANS_TIMEOUT_MS: ${RETRANS_TIMEOUT_MS:-200}
       MAX_RETRIES: ${MAX_RETRIES:-100}
       ROUND_TIMEOUT_S: ${ROUND_TIMEOUT_S:-120}

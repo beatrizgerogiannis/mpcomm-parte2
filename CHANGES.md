@@ -443,3 +443,57 @@ passar a valer também para os ACKs, e o atraso (`time.sleep`) bloquearia a thre
 a cada ACK. Para não alterar o comportamento do ACK nesta issue, o peer codifica com
 `transport.encode` e envia com `sendSocket.sendto`, como antes. O `NETEM` (tc) continua
 afetando ACKs normalmente, porque age na interface.
+
+## Parte 2 — #7 Métrica 3: consistência das réplicas
+
+### O que era
+`submitLog` só aceitava a lista de pares `(sender, seq)`. O comparisonServer media
+FIFO (Métrica 1) e ordem total (Métrica 2), mas não comparava o estado da aplicação.
+Com só FIFO, réplicas podem entregar comandos de remetentes diferentes em ordens
+diferentes e terminar com saldos diferentes; isso não aparecia em lugar nenhum.
+
+### Por que era problema
+A Parte 3 existe para corrigir essa divergência. Sem uma medida do estado final
+(hash, diferença de saldo e comandos com resultado diferente), o efeito fica invisível.
+O saldo vai como string no XML-RPC porque o inteiro desse protocolo só tem 32 bits:
+um valor acima de 2^31 não pode ser enviado como `int`.
+
+### O que mudou
+- `compare_replicas(reports)` agrupa as réplicas pelo hash, calcula por conta a
+  diferença de saldo entre os grupos (`max - min`) e conta os pares `(sender, seq)`
+  cujo resultado não é o mesmo nas réplicas que entregaram esse comando.
+- `submitLog` aceita o relatório C2 (dict) e continua aceitando a lista antiga. A
+  lista tirada do relatório alimenta as Métricas 1 e 2 com as mesmas regras de antes.
+- Quando todos os peers da rodada enviam relatório, o servidor imprime
+  `=== Metric 3: Replica consistency ===` seguido de `CONSISTENT` ou `DIVERGENT`.
+  Divergência não é `ERROR` nem `WARNING`: com FIFO, ela é o resultado esperado.
+- Rodada só com a lista antiga: a saída das Métricas 1 e 2 permanece a mesma, sem a Métrica 3.
+
+## Parte 2 — #10 Evidência da divergência
+
+### O que era
+O peer enviava `DATA` com payload vazio e submetia só a lista `(sender, seq)`. A Métrica 3 não tinha o que comparar, e o `run_scenario.sh` não imprimia o resultado dela.
+
+### Por que era problema
+Sem o comando na mensagem e sem o relatório C2, FIFO e ordem total aparecem, mas o saldo das réplicas não. A divergência que motiva a Parte 3 ficava invisível.
+
+### O que mudou
+- O peer gera a carga (`WORKLOAD`, padrão `random`; `SEED`, padrão 1), manda o comando no `DATA` e aplica cada comando na ordem de entrega, inclusive o que saiu da fila de espera. No fim da rodada envia o relatório C2. O `logs/logfile<ID>.log` continua sendo a lista `(sender, seq)`.
+- `docker-compose.yml` repassa `WORKLOAD` e `SEED` ao peer.
+- `scripts/run_scenario.sh` anota `WORKLOAD` e o comando no cabeçalho e inclui a Métrica 1 e a Métrica 3 na evidência.
+- `bank.py` é o estado da réplica (contas A e B). Veio do branch `beatriz/finalizacao`.
+- Evidências em `docs/evidencias/`: `parte2-sem-netem.txt` (3 rodadas consistentes), `parte2-netem.txt` (3 divergentes) e `parte2-tanenbaum.txt` (2 de 5 divergentes, diferença de 100 centavos em A). Métrica 1 OK nos três. O cabeçalho registra o commit `88d052b` com árvore suja, porque esta integração ainda não está nesse commit.
+
+## Parte 2 — #16 Execução sem Compose
+
+### O que era
+`SERVER_ADDR` e `GROUPMNGR_ADDR` caíam no IP fixo `34.203.80.210` quando a variável não existia. O único jeito de subir o conjunto era o Compose, na rede bridge, com vários peers no mesmo host.
+
+### Por que era problema
+Na nuvem os servidores ficam numa máquina e cada peer noutra. Um IP padrão no código aponta para a máquina errada, e o import de `constMP` não pode falhar nos testes só porque a variável não está definida. A porta UDP 6789, com `--network host`, é a do host: um peer por máquina.
+
+### O que mudou
+- `constMP.py`: endereço ausente vira `None`. Portas e `N_PEERS` continuam com padrão. `check_required(...)` sai com `ERROR:` nomeando a variável que falta. O import não chama isso.
+- GroupMngr, comparisonServer e o peer chamam `check_required` ao iniciar. O peer registra `PEER_ADVERTISE_IP` quando ela existe; senão, `PEER_IP_MODE` (`public` ou `local`).
+- `scripts/run_servers.sh` constrói a imagem e sobe os dois servidores com `--network host`. `scripts/run_peer.sh` sobe um peer com `--network host` e `NET_ADMIN`. Os dois recusam subir sem `SERVER_ADDR` e `GROUPMNGR_ADDR`. `NETEM` avisa que mexe na interface do host (`NETEM_IFACE`).
+- O passo a passo está em `docs/execucao-distribuida.md`. A prova local com `N_PEERS=1` está em `docs/evidencias/parte2-host-network.txt`.

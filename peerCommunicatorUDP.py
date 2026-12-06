@@ -10,6 +10,8 @@ from xmlrpc.server import SimpleXMLRPCServer
 from requests import get
 import netsim   # software-level network simulator (LOSS_RATE / DELAY_MS / JITTER_MS)
 import transport   # JSON encode/decode of the UDP messages
+import workload    # commands this peer sends in a round (C3)
+from bank import Bank
 
 from reliability import (RoundState, PendingSends, pending_key, make_ack, key_from_ack,
                          classify_round, should_give_up)
@@ -21,9 +23,14 @@ RETRANS_CHECK_INTERVAL = 0.05  # seconds
 # Max wait (seconds) for the handshakes and for the end of the round; on timeout the partial
 # log is written and sent anyway, so the comparison server reports the loss instead of hanging
 ROUND_TIMEOUT = float(os.environ.get('ROUND_TIMEOUT_S', 120))
+# C3. random is the ordinary load; tanenbaum is the fixed deposit/interest interleaving.
+WORKLOAD = os.environ.get('WORKLOAD', 'random')
+SEED = int(os.environ.get('SEED', '1'))
 
 PEERS = []
 myIpAddr = None
+
+check_required('SERVER_ADDR', 'GROUPMNGR_ADDR')
 
 # UDP sockets to send and receive data messages:
 # Create send socket
@@ -36,11 +43,19 @@ recvSocket.bind(('0.0.0.0', PEER_UDP_PORT))
 
 
 def get_public_ip():
-  # PEER_IP_MODE=local: use the container/host IP instead of the public one (local runs)
-  if os.environ.get('PEER_IP_MODE', 'public') == 'local':
+  # PEER_ADVERTISE_IP, when set, is the address registered with the group manager.
+  # Otherwise PEER_IP_MODE=local uses this host's name, and public asks ipify.
+  advertised = os.environ.get('PEER_ADVERTISE_IP', '').strip()
+  if advertised:
+    print('My advertised IP address is: {}'.format(advertised))
+    return advertised
+  mode = os.environ.get('PEER_IP_MODE', 'public').strip() or 'public'
+  if mode == 'local':
     ipAddr = gethostbyname(gethostname())
     print('My local IP address is: {}'.format(ipAddr))
     return ipAddr
+  if mode != 'public':
+    raise SystemExit('ERROR: PEER_IP_MODE must be public or local, got ' + mode)
   ipAddr = get('https://api.ipify.org').content.decode('utf8')
   print('My public IP address is: {}'.format(ipAddr))
   return ipAddr
@@ -129,6 +144,10 @@ class Round:
     self.complete = threading.Event()   # set when all messages and ENDs were received
     self.retransmissions = 0
     self.gapsDetected = 0
+    self.bank = Bank()                 # replica state for this round; reset by constructing it
+    self.commands = []                 # commands this peer will send, in seq order
+    self.payloads = {}                 # (sender, seq) -> command, kept until FIFO delivers it
+    self.results = []                  # (sender, seq, result) in delivery order
 
 roundLock = threading.Lock()
 currentRound = None   # Round being executed (None before the first start signal)
@@ -227,12 +246,16 @@ class MsgHandler(threading.Thread):
             print('Gap: from process ' + str(sender) + ' expected ' + str(expected) + ', got ' + str(seq))
           elif seq < expected:
             print('Late message ' + str(seq) + ' from process ' + str(sender) + ' fills a gap')
+          r.payloads[(sender, seq)] = msg[4] if len(msg) > 4 else {}
           delivered = st.on_data(sender, seq)
           if not delivered:
             print('Message ' + str(seq) + ' from process ' + str(sender) + ' put in holdback (waiting for ' +
                   str(st.next_deliver.get(sender, 0)) + ')')
           for (s, k) in delivered:
-            print('Message ' + str(k) + ' from process ' + str(s))
+            # Apply in delivery order, including commands that were waiting in the holdback.
+            result = r.bank.apply(r.payloads.get((s, k), {}))
+            r.results.append((s, k, result))
+            print('Message ' + str(k) + ' from process ' + str(s) + ' ' + result)
       elif kind == 'END':
         if not st.on_end(sender, msg[3]):
           print('Duplicate END from process ' + str(sender) + ' discarded')
@@ -277,10 +300,10 @@ class Retransmitter(threading.Thread):
           currentRound.retransmissions += len(toResend)
 
 # Body moved unchanged from the end of the old MsgHandler.run()
-def sendLog(logList):
-  # The comparison server receives the log by RPC. The round logic above stays as on main.
-  print('Sending the list of messages to the server for comparison...')
-  comparisonProxy().submitLog(logList)
+def sendLog(report):
+  # C2 report. The comparison server still reads report["log"] for Metrics 1 and 2.
+  print('Sending the replica report to the server for comparison...')
+  comparisonProxy().submitLog(report)
 
 # Describes what is missing in round r (called on timeout): READY, gaps per sender, END
 # Describes what is missing in round r (called on timeout): READY, gaps per sender, END, and the
@@ -332,6 +355,7 @@ while 1:
     currentRound = Round(roundNumber, myself)
     rnd = currentRound
   print('Starting round ' + str(rnd.number))
+  rnd.commands = workload.generate(SEED, rnd.number, myself, nMsgs, WORKLOAD)
 
   PEERS = getListOfPeers()
 
@@ -351,8 +375,9 @@ while 1:
     for msgNumber in range(0, nMsgs):
       # Wait some random time between successive messages
       time.sleep(random.randrange(10,100)/1000)
+      payload = rnd.commands[msgNumber]
       for addrToSend in PEERS:
-        sendReliable(addrToSend, ('DATA', rnd.number, myself, msgNumber, {}))
+        sendReliable(addrToSend, ('DATA', rnd.number, myself, msgNumber, payload))
         print('Sent message ' + str(msgNumber))
 
     # Tell all processes that I have no more messages to send (and how many I sent)
@@ -378,6 +403,9 @@ while 1:
 
   with roundLock:
     logList = list(rnd.state.log)
+    results = [list(item) for item in rnd.results]
+    balances = {conta: str(valor) for conta, valor in rnd.bank.balances().items()}
+    digest = rnd.bank.state_hash()
     duplicates = rnd.state.duplicates
     retransmissions = rnd.retransmissions
     gapsDetected = rnd.gapsDetected
@@ -386,9 +414,15 @@ while 1:
         str(retransmissions) + ' retransmissions, ' + str(duplicates) + ' duplicates discarded, ' +
         str(gapsDetected) + ' gaps detected, ' + str(heldBack) + ' held back')
 
-  # Write log file
+  # Write log file. check_logs.py still reads the (sender, seq) delivery order.
   logFile = open('logfile'+str(myself)+'.log', 'w')
   logFile.writelines(str(logList))
   logFile.close()
 
-  sendLog(logList)
+  sendLog({
+    'peer': myself,
+    'log': [[sender, seq] for (sender, seq) in logList],
+    'results': results,
+    'balances': balances,
+    'hash': digest,
+  })
