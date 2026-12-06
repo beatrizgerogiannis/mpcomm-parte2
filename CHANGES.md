@@ -481,3 +481,63 @@ do estado comparável entre réplicas (o `hash` do C2).
 ### Observações
 - Campos extras no comando são ignorados (o C1 não os proíbe); o `workload.py` não os gera.
 - `bank.py` ainda não é usado pelo peer: a integração (aplicar entregas, relatório C2) é a #5.
+
+## Parte 2 — #3 camada de entrega (multicast.py)
+
+### O que era
+`peerCommunicatorUDP.py` misturava a orquestração (registro no GroupMngr, `PeerService`, laço
+de rodadas, `logfile<ID>.log`, `sendLog`) com o protocolo de entrega (sockets UDP, threads
+`MsgHandler` e `Retransmitter`, `Round`, `sendReliable`, `pending`/`pendingCond`,
+`describeMissing`). O peer montava as tuplas `DATA`/`END` e lia o estado interno da rodada.
+
+### Por que era problema
+A aplicação (banco, #4/#5) precisa de uma interface de entrega estável: a Parte 3 troca o
+multicast FIFO por ordem total **sem mexer na aplicação**. Com tudo no mesmo arquivo, qualquer
+troca de protocolo obrigaria a reescrever o peer, e a aplicação ficaria acoplada ao FIFO.
+
+### O que mudou
+```
+peerCommunicatorUDP.py   orquestração: registro, PeerService, laço de rodadas, log, sendLog
+  └─ multicast.py        ENTREGA: ReliableFifoMulticast (ACK, retransmissão, rodadas, hold-back)
+       ├─ reliability.py lógica pura do protocolo (seq, ACK, hold-back FIFO) — sem mudança
+       └─ transport.py   TRANSPORTE: encode/decode JSON (+ netsim.py) — sem mudança
+netconfig.py             IP que o peer registra (get_public_ip)
+```
+- **`multicast.py` (novo):** classe `ReliableFifoMulticast`, com o código **movido sem mudança
+  de comportamento** (mesmas mensagens de log, mesmo casamento de ACK por
+  `pending_key(addr, msg)`/`key_from_ack(msg, addr[0])`, mesmos `RETRANS_TIMEOUT_MS`,
+  `MAX_RETRIES` e `ROUND_TIMEOUT_S`). Interface:
+  - `__init__(n_peers, on_deliver)`; `start()` (bind da porta UDP e as duas threads, uma vez só);
+  - `start_round(number, my_id, peers)` com `peers = [(id, ip), ...]`: zera o estado da rodada e
+    envia `READY` confiável a todos (inclusive a si mesmo);
+  - `wait_all_ready(timeout)`, `multicast(payload) -> seq` (0, 1, 2...), `end_round()` (`END`
+    com `total` = número de `multicast()` da rodada), `wait_complete(timeout)`,
+    `wait_acked(timeout)` (em timeout imprime o mesmo `ERROR: ... pending sends not
+    acknowledged ...` de antes);
+  - `delivered_log()`, `stats()` (`retransmissions`, `duplicates`, `gaps`, `held_back`),
+    `describe_missing()`.
+  - `on_deliver(sender, seq, payload)` é chamado na thread receptora, na ordem de entrega FIFO
+    (depois do hold-back) e **antes** de a rodada ser marcada completa, para que a aplicação já
+    tenha aplicado tudo quando `wait_complete` retornar. Como o `reliability.RoundState` só guarda
+    `(sender, seq)`, o `Round` guarda o payload de cada `DATA` (`payloads`) da recepção até a
+    entrega. A trava da rodada passou a ser `RLock` porque o callback roda com ela adquirida e
+    pode chamar `delivered_log()`/`stats()`.
+  - Não importa nada da aplicação (`bank`, `workload`).
+- **`peerCommunicatorUDP.py`:** só orquestração. Não importa mais `socket` nem `reliability`.
+  Por enquanto `on_deliver` só imprime `Message k from process s`, como antes. O contador de
+  rodadas fica no peer e é passado para `start_round`.
+- **`netconfig.py` (novo):** `get_public_ip()` movida sem mudança do peer (era o último uso de
+  `socket` nele). A #15 acrescenta `PEER_ADVERTISE_IP` aqui.
+- **`tests/test_multicast.py` (novo):** sem rede (socket de envio é um mock): `READY` para todos,
+  seqs consecutivos e `END` com o total, `wait_acked`, nova rodada zera o seq, hold-back entrega os
+  payloads certos em ordem FIFO, duplicata não é entregue de novo, ACK com o ID do receptor,
+  rodada futura sem ACK, callback pode ler o log, rodada completa só com todos os `END`.
+
+### Observações
+- **Ordem de partida:** `start()` (bind + threads) é chamado antes do registro no GroupMngr.
+  Antes o bind já acontecia no import, antes do registro, e as threads começavam logo depois
+  dele; um pacote que chegue nesse intervalo é tratado igual (sem rodada = "futura", sem ACK).
+- **Entrada na rodada:** antes o peer criava a rodada e só depois pedia a lista ao GroupMngr;
+  agora pede a lista primeiro, porque `start_round` recebe os peers. Mensagens da rodada nova que
+  cheguem durante essa chamada RPC são descartadas sem ACK e retransmitidas, como já acontecia
+  com quem recebia o sinal de início mais tarde.
