@@ -443,3 +443,41 @@ passar a valer também para os ACKs, e o atraso (`time.sleep`) bloquearia a thre
 a cada ACK. Para não alterar o comportamento do ACK nesta issue, o peer codifica com
 `transport.encode` e envia com `sendSocket.sendto`, como antes. O `NETEM` (tc) continua
 afetando ACKs normalmente, porque age na interface.
+
+## Parte 2 — #4 bank.py: réplica das contas
+
+### O que era
+As mensagens `DATA` não tinham significado: o peer só registrava `(remetente, seq)`. Não havia
+estado replicado e, portanto, nada que mostrasse o efeito da ordem de entrega.
+
+### Por que era problema
+O objetivo da Parte 2 é mostrar que, só com FIFO por remetente, réplicas recebem comandos de
+remetentes diferentes em ordens diferentes e **divergem**. Para isso cada peer precisa de uma
+máquina de estados determinística cujo resultado dependa da ordem (contrato C1) e de um resumo
+do estado comparável entre réplicas (o `hash` do C2).
+
+### O que mudou
+- **`bank.py` (novo), lógica pura, sem sockets e sem threads:**
+  - `ACCOUNTS = ("A", "B")`, `INITIAL_BALANCE = 100000` (centavos).
+  - `Bank.reset()`: volta as duas contas ao saldo inicial (o estado é zerado a cada rodada).
+  - `Bank.apply(cmd)` → `"OK"`, `"RECUSADO"` ou `"INVALIDO"`; **nunca lança exceção** (um
+    comando malformado vindo da rede não pode derrubar a réplica):
+    - `DEPOSITAR`: `valor` inteiro > 0.
+    - `SACAR`: `valor` inteiro > 0; `"RECUSADO"` se saldo < valor, sem alterar o saldo.
+    - `JUROS`: `bp` inteiro >= 0; `saldo = saldo + saldo * bp // 10000` (arredonda para baixo).
+    - `"INVALIDO"` (estado inalterado): não-dict, `op` desconhecida, conta desconhecida, campo
+      faltando, `valor`/`bp` que não seja `int` (`bool` não conta) ou fora da faixa.
+  - `Bank.balances()`: cópia de `{conta: int}`.
+  - `Bank.state_hash()`: sha256 hex de
+    `json.dumps(saldos, sort_keys=True, separators=(',', ':'))`, como no C2.
+  - Só aritmética inteira (`//`), nenhum `float`: réplicas em máquinas diferentes calculam
+    exatamente o mesmo saldo para a mesma sequência de comandos.
+- **`tests/test_bank.py` (novo):** depósito, saque aceito, saque recusado sem mudar o saldo,
+  juros com arredondamento para baixo (100001 com bp=100 → 101001), cada caso `INVALIDO`, formato
+  do hash (C2), hash igual para estados iguais, o exemplo do Tanenbaum (`DEPOSITAR A 10000` →
+  `JUROS A 100` dá 111100; a ordem inversa dá 111000, com hash diferente), depósitos que comutam
+  (mesmo hash) e saques cuja ordem muda o resultado (`OK` × `RECUSADO`).
+
+### Observações
+- Campos extras no comando são ignorados (o C1 não os proíbe); o `workload.py` não os gera.
+- `bank.py` ainda não é usado pelo peer: a integração (aplicar entregas, relatório C2) é a #5.
