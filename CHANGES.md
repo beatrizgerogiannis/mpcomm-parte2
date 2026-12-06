@@ -443,3 +443,101 @@ passar a valer também para os ACKs, e o atraso (`time.sleep`) bloquearia a thre
 a cada ACK. Para não alterar o comportamento do ACK nesta issue, o peer codifica com
 `transport.encode` e envia com `sendSocket.sendto`, como antes. O `NETEM` (tc) continua
 afetando ACKs normalmente, porque age na interface.
+
+## Parte 2 — #4 bank.py: réplica das contas
+
+### O que era
+As mensagens `DATA` não tinham significado: o peer só registrava `(remetente, seq)`. Não havia
+estado replicado e, portanto, nada que mostrasse o efeito da ordem de entrega.
+
+### Por que era problema
+O objetivo da Parte 2 é mostrar que, só com FIFO por remetente, réplicas recebem comandos de
+remetentes diferentes em ordens diferentes e **divergem**. Para isso cada peer precisa de uma
+máquina de estados determinística cujo resultado dependa da ordem (contrato C1) e de um resumo
+do estado comparável entre réplicas (o `hash` do C2).
+
+### O que mudou
+- **`bank.py` (novo), lógica pura, sem sockets e sem threads:**
+  - `ACCOUNTS = ("A", "B")`, `INITIAL_BALANCE = 100000` (centavos).
+  - `Bank.reset()`: volta as duas contas ao saldo inicial (o estado é zerado a cada rodada).
+  - `Bank.apply(cmd)` → `"OK"`, `"RECUSADO"` ou `"INVALIDO"`; **nunca lança exceção** (um
+    comando malformado vindo da rede não pode derrubar a réplica):
+    - `DEPOSITAR`: `valor` inteiro > 0.
+    - `SACAR`: `valor` inteiro > 0; `"RECUSADO"` se saldo < valor, sem alterar o saldo.
+    - `JUROS`: `bp` inteiro >= 0; `saldo = saldo + saldo * bp // 10000` (arredonda para baixo).
+    - `"INVALIDO"` (estado inalterado): não-dict, `op` desconhecida, conta desconhecida, campo
+      faltando, `valor`/`bp` que não seja `int` (`bool` não conta) ou fora da faixa.
+  - `Bank.balances()`: cópia de `{conta: int}`.
+  - `Bank.state_hash()`: sha256 hex de
+    `json.dumps(saldos, sort_keys=True, separators=(',', ':'))`, como no C2.
+  - Só aritmética inteira (`//`), nenhum `float`: réplicas em máquinas diferentes calculam
+    exatamente o mesmo saldo para a mesma sequência de comandos.
+- **`tests/test_bank.py` (novo):** depósito, saque aceito, saque recusado sem mudar o saldo,
+  juros com arredondamento para baixo (100001 com bp=100 → 101001), cada caso `INVALIDO`, formato
+  do hash (C2), hash igual para estados iguais, o exemplo do Tanenbaum (`DEPOSITAR A 10000` →
+  `JUROS A 100` dá 111100; a ordem inversa dá 111000, com hash diferente), depósitos que comutam
+  (mesmo hash) e saques cuja ordem muda o resultado (`OK` × `RECUSADO`).
+
+### Observações
+- Campos extras no comando são ignorados (o C1 não os proíbe); o `workload.py` não os gera.
+- `bank.py` ainda não é usado pelo peer: a integração (aplicar entregas, relatório C2) é a #5.
+
+## Parte 2 — #3 camada de entrega (multicast.py)
+
+### O que era
+`peerCommunicatorUDP.py` misturava a orquestração (registro no GroupMngr, `PeerService`, laço
+de rodadas, `logfile<ID>.log`, `sendLog`) com o protocolo de entrega (sockets UDP, threads
+`MsgHandler` e `Retransmitter`, `Round`, `sendReliable`, `pending`/`pendingCond`,
+`describeMissing`). O peer montava as tuplas `DATA`/`END` e lia o estado interno da rodada.
+
+### Por que era problema
+A aplicação (banco, #4/#5) precisa de uma interface de entrega estável: a Parte 3 troca o
+multicast FIFO por ordem total **sem mexer na aplicação**. Com tudo no mesmo arquivo, qualquer
+troca de protocolo obrigaria a reescrever o peer, e a aplicação ficaria acoplada ao FIFO.
+
+### O que mudou
+```
+peerCommunicatorUDP.py   orquestração: registro, PeerService, laço de rodadas, log, sendLog
+  └─ multicast.py        ENTREGA: ReliableFifoMulticast (ACK, retransmissão, rodadas, hold-back)
+       ├─ reliability.py lógica pura do protocolo (seq, ACK, hold-back FIFO) — sem mudança
+       └─ transport.py   TRANSPORTE: encode/decode JSON (+ netsim.py) — sem mudança
+netconfig.py             IP que o peer registra (get_public_ip)
+```
+- **`multicast.py` (novo):** classe `ReliableFifoMulticast`, com o código **movido sem mudança
+  de comportamento** (mesmas mensagens de log, mesmo casamento de ACK por
+  `pending_key(addr, msg)`/`key_from_ack(msg, addr[0])`, mesmos `RETRANS_TIMEOUT_MS`,
+  `MAX_RETRIES` e `ROUND_TIMEOUT_S`). Interface:
+  - `__init__(n_peers, on_deliver)`; `start()` (bind da porta UDP e as duas threads, uma vez só);
+  - `start_round(number, my_id, peers)` com `peers = [(id, ip), ...]`: zera o estado da rodada e
+    envia `READY` confiável a todos (inclusive a si mesmo);
+  - `wait_all_ready(timeout)`, `multicast(payload) -> seq` (0, 1, 2...), `end_round()` (`END`
+    com `total` = número de `multicast()` da rodada), `wait_complete(timeout)`,
+    `wait_acked(timeout)` (em timeout imprime o mesmo `ERROR: ... pending sends not
+    acknowledged ...` de antes);
+  - `delivered_log()`, `stats()` (`retransmissions`, `duplicates`, `gaps`, `held_back`),
+    `describe_missing()`.
+  - `on_deliver(sender, seq, payload)` é chamado na thread receptora, na ordem de entrega FIFO
+    (depois do hold-back) e **antes** de a rodada ser marcada completa, para que a aplicação já
+    tenha aplicado tudo quando `wait_complete` retornar. Como o `reliability.RoundState` só guarda
+    `(sender, seq)`, o `Round` guarda o payload de cada `DATA` (`payloads`) da recepção até a
+    entrega. A trava da rodada passou a ser `RLock` porque o callback roda com ela adquirida e
+    pode chamar `delivered_log()`/`stats()`.
+  - Não importa nada da aplicação (`bank`, `workload`).
+- **`peerCommunicatorUDP.py`:** só orquestração. Não importa mais `socket` nem `reliability`.
+  Por enquanto `on_deliver` só imprime `Message k from process s`, como antes. O contador de
+  rodadas fica no peer e é passado para `start_round`.
+- **`netconfig.py` (novo):** `get_public_ip()` movida sem mudança do peer (era o último uso de
+  `socket` nele). A #15 acrescenta `PEER_ADVERTISE_IP` aqui.
+- **`tests/test_multicast.py` (novo):** sem rede (socket de envio é um mock): `READY` para todos,
+  seqs consecutivos e `END` com o total, `wait_acked`, nova rodada zera o seq, hold-back entrega os
+  payloads certos em ordem FIFO, duplicata não é entregue de novo, ACK com o ID do receptor,
+  rodada futura sem ACK, callback pode ler o log, rodada completa só com todos os `END`.
+
+### Observações
+- **Ordem de partida:** `start()` (bind + threads) é chamado antes do registro no GroupMngr.
+  Antes o bind já acontecia no import, antes do registro, e as threads começavam logo depois
+  dele; um pacote que chegue nesse intervalo é tratado igual (sem rodada = "futura", sem ACK).
+- **Entrada na rodada:** antes o peer criava a rodada e só depois pedia a lista ao GroupMngr;
+  agora pede a lista primeiro, porque `start_round` recebe os peers. Mensagens da rodada nova que
+  cheguem durante essa chamada RPC são descartadas sem ACK e retransmitidas, como já acontecia
+  com quem recebia o sinal de início mais tarde.
