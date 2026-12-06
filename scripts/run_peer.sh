@@ -3,7 +3,8 @@
 # UDP 6789 is the host's port, so run a single peer per machine.
 # Required: SERVER_ADDR, GROUPMNGR_ADDR.
 # Identity: PEER_ADVERTISE_IP if set, otherwise PEER_IP_MODE (default public).
-# Optional: N_PEERS (default 6), WORKLOAD (default random), NETEM, NETEM_IFACE (default eth0).
+# Optional: N_PEERS (default 6), WORKLOAD (default random), WORKLOAD_SEED (default 42; the same on
+# every peer), NETEM, NETEM_IFACE (default eth0).
 # No address is built into this script.
 set -e
 
@@ -32,6 +33,7 @@ fi
 
 export N_PEERS="${N_PEERS:-6}"
 export WORKLOAD="${WORKLOAD:-random}"
+export WORKLOAD_SEED="${WORKLOAD_SEED:-42}"
 export PEER_IP_MODE="${PEER_IP_MODE:-public}"
 export PEER_UDP_PORT="${PEER_UDP_PORT:-6789}"
 export NETEM_IFACE="${NETEM_IFACE:-eth0}"
@@ -49,6 +51,7 @@ docker run -d --name mpcomm-peer --network host --cap-add NET_ADMIN \
   -e GROUPMNGR_ADDR \
   -e N_PEERS \
   -e WORKLOAD \
+  -e WORKLOAD_SEED \
   -e PEER_IP_MODE \
   -e PEER_ADVERTISE_IP \
   -e PEER_UDP_PORT \

@@ -16,6 +16,8 @@
 #   AUTO_ROUNDS  rounds and messages per peer (default 20,20); check_logs uses the LAST value,
 #                because every round overwrites logfile<ID>.log.
 #   N_PEERS      number of peers (default 6).
+#   WORKLOAD     commands of each round: random (default) or tanenbaum (C3).
+#   WORKLOAD_SEED  seed of the random workload (default 42).
 #
 # Must be run from the repository root. It deletes and recreates logs/ and stops the containers
 # (docker compose down) at the end. If docker compose exits with a code other than 0, check_logs
@@ -33,6 +35,7 @@ NET="${1-${NETEM:-}}"
 ROUNDS="${AUTO_ROUNDS:-20,20}"
 NPEERS="${N_PEERS:-6}"
 WORKLOAD="${WORKLOAD:-random}"
+WORKLOAD_SEED="${WORKLOAD_SEED:-42}"
 LAST_MSGS="${ROUNDS##*,}"
 
 START=$(date +%s)
@@ -40,9 +43,9 @@ COMMIT=$(git rev-parse --short HEAD)
 if [ -z "$(git status --porcelain)" ]; then TREE=clean; else TREE=dirty; fi
 
 rm -rf logs && mkdir -p logs
-echo "=== NETEM='$NET' AUTO_ROUNDS=$ROUNDS WORKLOAD=$WORKLOAD N=$NPEERS ($(date '+%Y-%m-%d %H:%M:%S'), commit $COMMIT $TREE) ==="
-echo "command: WORKLOAD=$WORKLOAD AUTO_ROUNDS=$ROUNDS N_PEERS=$NPEERS scripts/run_scenario.sh \"$NET\""
-NETEM="$NET" AUTO_ROUNDS="$ROUNDS" N_PEERS="$NPEERS" WORKLOAD="$WORKLOAD" SEED="${SEED:-1}" timeout 400 \
+echo "=== NETEM='$NET' AUTO_ROUNDS=$ROUNDS WORKLOAD=$WORKLOAD WORKLOAD_SEED=$WORKLOAD_SEED N=$NPEERS ($(date '+%Y-%m-%d %H:%M:%S'), commit $COMMIT $TREE) ==="
+echo "command: WORKLOAD=$WORKLOAD WORKLOAD_SEED=$WORKLOAD_SEED AUTO_ROUNDS=$ROUNDS N_PEERS=$NPEERS scripts/run_scenario.sh \"$NET\""
+NETEM="$NET" AUTO_ROUNDS="$ROUNDS" N_PEERS="$NPEERS" WORKLOAD="$WORKLOAD" WORKLOAD_SEED="$WORKLOAD_SEED" timeout 400 \
   docker compose up --build --exit-code-from comparison > compose-up.out 2>&1
 CODE=$?
 echo "NETEM='$NET' código: $CODE"

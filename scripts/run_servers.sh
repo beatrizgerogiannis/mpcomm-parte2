@@ -1,7 +1,10 @@
 #!/bin/sh
 # Start the group manager and the comparison server with --network host.
 # Required: SERVER_ADDR, GROUPMNGR_ADDR (addresses other machines use to reach this host).
-# Optional: N_PEERS (default 6), AUTO_ROUNDS, WORKLOAD (default random).
+# Optional: N_PEERS (default 6), AUTO_ROUNDS, WORKLOAD (default random), WORKLOAD_SEED (default 42).
+# The servers do not read WORKLOAD or WORKLOAD_SEED (the peers generate the commands); they are
+# passed so that the configuration of the experiment is recorded in the containers (docker inspect).
+# Use the same values in scripts/run_peer.sh on every peer machine.
 # No address is built into this script.
 set -e
 
@@ -24,6 +27,7 @@ need GROUPMNGR_ADDR
 IMAGE=mpcomm-parte2
 export N_PEERS="${N_PEERS:-6}"
 export WORKLOAD="${WORKLOAD:-random}"
+export WORKLOAD_SEED="${WORKLOAD_SEED:-42}"
 
 echo "Building $IMAGE"
 docker build -t "$IMAGE" "$ROOT"
@@ -37,6 +41,7 @@ docker run -d --name mpcomm-groupmngr --network host \
   -e GROUPMNGR_ADDR \
   -e AUTO_ROUNDS \
   -e WORKLOAD \
+  -e WORKLOAD_SEED \
   "$IMAGE" python GroupMngr.py
 
 docker run -d --name mpcomm-comparison --network host \
@@ -45,6 +50,7 @@ docker run -d --name mpcomm-comparison --network host \
   -e GROUPMNGR_ADDR \
   -e AUTO_ROUNDS \
   -e WORKLOAD \
+  -e WORKLOAD_SEED \
   "$IMAGE" python comparisonServer.py
 
 echo "Servers are up. Logs: docker logs -f mpcomm-groupmngr"

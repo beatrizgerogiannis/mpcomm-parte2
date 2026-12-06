@@ -31,6 +31,7 @@ Opcionais:
 | `N_PEERS` | 6 | quantos peers a rodada espera |
 | `AUTO_ROUNDS` | vazio | lista de mensagens por rodada, por exemplo `1` ou `20,20`. Vazio deixa o comparisonServer pedindo teclado, e com `docker run -d` não há teclado |
 | `WORKLOAD` | `random` | `random` ou `tanenbaum` |
+| `WORKLOAD_SEED` | `42` | semente do `random`. Use o mesmo valor em todas as máquinas: os comandos de cada peer vêm de `WORKLOAD_SEED`, da rodada e do ID |
 | `PEER_ADVERTISE_IP` | vazio | se definida, é o IP que o peer registra. Tem prioridade sobre o modo abaixo |
 | `PEER_IP_MODE` | `public` | `public` consulta o ipify; `local` usa o nome desta máquina |
 | `NETEM` | vazio | parâmetros do `tc netem`, por exemplo `delay 50ms 40ms` |
@@ -62,10 +63,11 @@ export GROUPMNGR_ADDR=<o mesmo endereço, se os dois servidores estão aqui>
 export N_PEERS=<quantidade de peers>
 export AUTO_ROUNDS=1
 export WORKLOAD=random
+export WORKLOAD_SEED=42
 sh scripts/run_servers.sh
 ```
 
-Espere os dois contêineres de pé (`docker ps`). Em cada máquina de peer, com os mesmos `SERVER_ADDR`, `GROUPMNGR_ADDR` e `N_PEERS`:
+Espere os dois contêineres de pé (`docker ps`). Em cada máquina de peer, com os mesmos `SERVER_ADDR`, `GROUPMNGR_ADDR`, `N_PEERS`, `WORKLOAD` e `WORKLOAD_SEED`:
 
 ```sh
 export PEER_ADVERTISE_IP=<endereço que os outros usam para chegar neste peer>
@@ -130,6 +132,7 @@ export GROUPMNGR_ADDR=127.0.0.1
 export N_PEERS=1
 export AUTO_ROUNDS=1
 export WORKLOAD=random
+export WORKLOAD_SEED=42
 sh scripts/run_servers.sh
 
 export PEER_ADVERTISE_IP=127.0.0.1

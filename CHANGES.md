@@ -541,6 +541,103 @@ netconfig.py             IP que o peer registra (get_public_ip)
   agora pede a lista primeiro, porque `start_round` recebe os peers. Mensagens da rodada nova que
   cheguem durante essa chamada RPC são descartadas sem ACK e retransmitidas, como já acontecia
   com quem recebia o sinal de início mais tarde.
+
+## Parte 2 — #6 workload.py: carga de cada rodada
+
+### O que era
+Não havia comandos: o peer enviava `DATA` com payload vazio.
+
+### Por que era problema
+Para comparar réplicas, todos os peers precisam gerar a mesma carga de forma reproduzível, sem
+combinar nada pela rede, e precisa haver um caso mínimo em que a ordem de entrega muda o saldo.
+
+### O que mudou
+- `workload.py` (lógica pura, sem sockets): `generate(seed, rnd, peer_id, n, mode="random")`
+  devolve a lista de comandos C1 do peer na rodada.
+  - `random`: `random.Random(f"{seed}-{rnd}-{peer_id}")`; 50% `DEPOSITAR` (1000–20000), 25%
+    `SACAR` (5000–60000), 25% `JUROS` (bp 100–500), conta A ou B. Mesma entrada, mesma saída.
+  - `tanenbaum`: peer 0 → `DEPOSITAR A 10000`; peer 1 → `JUROS A 100`; demais →
+    `DEPOSITAR B 100` (comutam entre si e não mexem em A). Repetido `n` vezes.
+- `tests/test_workload.py`: determinismo, entradas diferentes dão saídas diferentes, proporções
+  com n=1000, formato C1 e o modo `tanenbaum`.
+
+## Parte 2 — #5 aplicação: banco replicado
+
+### O que era
+O peer enviava `DATA` com payload vazio (`multicast({})`) e o `on_deliver` só imprimia
+`Message k from process s`. As mensagens não tinham significado: não havia como ver que réplicas
+que recebem os mesmos comandos em ordens diferentes terminam em estados diferentes.
+
+### Por que era problema
+O objetivo da Parte 2 é tornar visível e mensurável que FIFO por remetente não basta para uma
+máquina de estados replicada. Para isso cada peer precisa ser uma réplica que aplica comandos na
+ordem em que os recebe e expõe o estado final (saldos e hash).
+
+### O que mudou
+- **`peerCommunicatorUDP.py` — réplica do banco:**
+  - `bank = Bank()`, `results` (lista de `(sender, seq, resultado)`), `replicaRound` (rodada
+    cujos comandos a réplica aplica) e uma trava própria `bankLock`. `onDeliver(sender, seq,
+    payload)` roda na thread receptora: aplica o comando com `bank.apply(payload)` e guarda o
+    resultado. A linha de log passa a ser `Message k from process s: OK|RECUSADO|INVALIDO`.
+  - A cada rodada: `reset_replica(rodada)` (`bank.reset()`, `results.clear()` e
+    `replicaRound = rodada`) **antes** de `start_round` (o `DATA` da rodada nova só é entregue
+    depois dele); `cmds = workload.generate(WORKLOAD_SEED, rodada, myself, nMsgs, WORKLOAD)`;
+    depois dos `READY`, o mesmo sleep aleatório de antes e `multicast(cmd)` para cada comando. O
+    próprio peer aplica seus comandos quando eles são entregues a ele, como os dos outros (não há
+    atalho local).
+  - **Guarda de rodada:** `onDeliver` lê a rodada que a camada de entrega está entregando
+    (`mcast.currentRound.number`; a thread receptora segura a trava da rodada enquanto chama
+    `onDeliver`) e ignora a entrega se ela não for a `replicaRound`, com a linha
+    `Message k from process s of round R ignored: replica is in round N`. Isso cobre a janela
+    entre `reset_replica` e `start_round`, em que a camada ainda está na rodada anterior: uma
+    entrega atrasada dessa rodada (por exemplo depois de um timeout) não altera mais o banco já
+    zerado. Depois de `start_round`, a camada descarta mensagens de rodadas antigas sem entregar.
+  - `build_report(myself, log, results, bank)`: monta o relatório C2 (`peer`, `log`,
+    `results`, `balances` como string, `hash` = `bank.state_hash()`). `current_report(myself)`
+    o monta sob `bankLock`, com o `log` tirado de `results`, para sempre corresponder aos saldos
+    (`mcast.delivered_log()` não pode ser chamado com `bankLock` adquirida: a camada de entrega
+    chama `onDeliver` com a trava da rodada, então a ordem das travas seria invertida).
+  - Fim da rodada: imprime `Replica <ID> round <N>: hash=<12 primeiros> A=<reais> B=<reais>
+    recusados=<k>` (reais no formato `1.020,10`, função `format_reais`), grava
+    `logfile<ID>-r<N>.json` com o relatório e o envia ao comparisonServer com
+    `submitLog(report)` (dict C2), que alimenta as Métricas 1, 2 e 3 (#7). O `logfile<ID>.log`
+    continua igual (lista `(sender, seq)` de `mcast.delivered_log()`, usada por
+    `tests/check_logs.py`, que só lê `logfile*.log`).
+  - `WORKLOAD` (`random` | `tanenbaum`, padrão `random`) e `WORKLOAD_SEED` (padrão 42) lidos do
+    ambiente; um `WORKLOAD` inválido encerra o peer na partida com mensagem clara (antes o
+    `workload.generate` cairia silenciosamente no modo `random`).
+  - **Partida em `main()`:** `constMP.check_required('SERVER_ADDR', 'GROUPMNGR_ADDR')` (#15), a
+    criação do servidor XML-RPC, `mcast.start()`, o registro e o laço de rodadas ficam em
+    `main()` (`if __name__ == '__main__'`). Antes, importar o módulo abria a porta TCP e entrava
+    no laço, o que impedia testar o peer sem rede.
+  - **Junção com a main:** a main ligou o banco ao peer em paralelo (réplica trocada por rodada,
+    descarte de entregas de outra rodada, envio do relatório C2, semente com padrão 1). No merge
+    ficou a estrutura desta seção (`bankLock`, `build_report`, log por rodada, linha `Replica`),
+    com a guarda de rodada e o envio do C2 vindos da main. A semente passou a ser só
+    `WORKLOAD_SEED` (padrão 42) no peer, no Compose, nos scripts e no guia; com o padrão novo, a
+    carga `random` é outra que a das evidências geradas antes do merge (veja #10).
+- **`docker-compose.yml`:** serviço `peer` repassa `WORKLOAD: ${WORKLOAD:-random}` e
+  `WORKLOAD_SEED: ${WORKLOAD_SEED:-42}`.
+- **`tests/test_peer.py` (novo, sem rede):** campos do relatório, saldos como string, hash igual
+  ao `Bank.state_hash()`, relatório serializável em JSON, mesma lista de comandos em outra ordem
+  dá outro hash, relatório não muda com entregas posteriores, `format_reais`, guarda de rodada
+  (entrega de outra rodada ou sem rodada é ignorada; a da rodada atual é aplicada) e `sendLog`
+  envia o relatório C2 como dict.
+
+### Resultado (Docker Compose, 6 peers, `WORKLOAD=tanenbaum`, `NETEM="delay 50ms 40ms"`, 5 rodadas de 1 msg)
+Nas 5 rodadas houve dois hashes diferentes entre as réplicas, com a conta A em R$ 1.111,00
+(`DEPOSITAR` antes de `JUROS`) ou R$ 1.110,00 (`JUROS` antes) e a conta B igual em todas
+(R$ 1.004,00: os depósitos em B comutam). A réplica 0 sempre terminou com 1.111,00 e a réplica 1
+com 1.110,00: a mensagem de um peer para si mesmo não passa pela interface `eth0`, então não sofre
+o atraso do netem e chega antes da do outro remetente.
+
+### Observação
+Antes da guarda de rodada, uma entrega atrasada da rodada antiga (depois de um timeout) podia
+chegar entre o `reset` e o `start_round` seguinte e ser aplicada ao banco já zerado, porque o
+`on_deliver` não recebe o número da rodada. Agora ela é ignorada e registrada na linha
+`... ignored: replica is in round N`. A guarda lê `mcast.currentRound`, um atributo da camada de
+entrega; se a Parte 3 trocar a camada, a nova precisa expor a rodada que está entregando.
+
 ## Parte 2 — #7 Métrica 3: consistência das réplicas
 
 ### O que era
@@ -575,22 +672,32 @@ O peer enviava `DATA` com payload vazio e submetia só a lista `(sender, seq)`. 
 Sem o comando na mensagem e sem o relatório C2, FIFO e ordem total aparecem, mas o saldo das réplicas não. A divergência que motiva a Parte 3 ficava invisível.
 
 ### O que mudou
-- O peer gera a carga (`WORKLOAD`, padrão `random`; `SEED`, padrão 1) e envia cada comando com `multicast(payload)`. `onDeliver` aplica o comando no `Bank` na ordem de entrega FIFO, inclusive o que saiu da fila de espera da camada de multicast. No fim da rodada envia o relatório C2. O `logfile<ID>.log` continua sendo a lista `(sender, seq)`. A camada de entrega não importa a aplicação.
-- `docker-compose.yml` repassa `WORKLOAD` e `SEED` ao peer.
-- `scripts/run_scenario.sh` anota `WORKLOAD` e o comando no cabeçalho e inclui a Métrica 1 e a Métrica 3 na evidência.
-- `bank.py` já estava no main (#4). Esta integração é o que passa a usá-lo.
-- Evidências em `docs/evidencias/`: `parte2-sem-netem.txt` (3 rodadas consistentes), `parte2-netem.txt` (3 divergentes) e `parte2-tanenbaum.txt` (2 de 5 divergentes, diferença de 100 centavos em A). Métrica 1 OK nos três. O cabeçalho registra o commit `88d052b` com árvore suja, porque esta integração ainda não está nesse commit.
+- A integração do banco no peer está na #5. Esta issue usa o relatório C2 que o peer envia.
+- `scripts/run_scenario.sh` anota `WORKLOAD`, `WORKLOAD_SEED` e o comando no cabeçalho e inclui a Métrica 1 e a Métrica 3 na evidência.
+- Evidências em `docs/evidencias/`: `parte2-sem-netem.txt` (3 rodadas consistentes), `parte2-netem.txt` (3 divergentes) e `parte2-tanenbaum.txt` (2 de 5 divergentes, diferença de 100 centavos em A). Métrica 1 OK nos três. O cabeçalho registra o commit `88d052b` com árvore suja: foram geradas com a integração do peer da main, antes do merge com a #5, e com a semente de padrão 1 daquela versão. Com `WORKLOAD_SEED` padrão 42, a carga `random` muda; as evidências `random` precisam ser geradas de novo a partir do commit do merge (ou rodadas com `WORKLOAD_SEED=1` para a mesma carga).
+
+## Parte 2 — #15 Configuração 100% por variáveis de ambiente
+
+### O que era
+`SERVER_ADDR` e `GROUPMNGR_ADDR` caíam no IP fixo `34.203.80.210` quando a variável não existia. As portas eram constantes no código.
+
+### Por que era problema
+Na nuvem os servidores ficam numa máquina e cada peer noutra. Um IP padrão no código aponta para a máquina errada, e o import de `constMP` não pode falhar nos testes só porque a variável não está definida. Atrás de NAT, o IP público consultado no ipify não é o endereço que os outros peers alcançam.
+
+### O que mudou
+- `constMP.py`: endereço ausente ou em branco vira `None`. Portas (`SERVER_PORT`, `PEER_TCP_PORT`, `GROUPMNGR_TCP_PORT`, `PEER_UDP_PORT`) e `N_PEERS` vêm do ambiente, com padrão. `check_required(...)` sai com `ERROR:` nomeando a variável que falta. O import não chama isso.
+- GroupMngr, comparisonServer e o peer chamam `check_required` ao iniciar. O peer chama no começo de `main()`, antes de abrir as portas (não no import, para os testes importarem o módulo).
+- `netconfig.get_public_ip`: `PEER_ADVERTISE_IP`, quando existe, é o IP registrado; senão, `PEER_IP_MODE` (`public` consulta o ipify, `local` usa o nome da máquina). Modo inválido encerra com `ERROR:`.
+- `tests/test_constmp.py`: import sem as variáveis, padrões das portas, `check_required` nomeando só a variável ausente.
 
 ## Parte 2 — #16 Execução sem Compose
 
 ### O que era
-`SERVER_ADDR` e `GROUPMNGR_ADDR` caíam no IP fixo `34.203.80.210` quando a variável não existia. O único jeito de subir o conjunto era o Compose, na rede bridge, com vários peers no mesmo host.
+O único jeito de subir o conjunto era o Compose, na rede bridge, com vários peers no mesmo host.
 
 ### Por que era problema
-Na nuvem os servidores ficam numa máquina e cada peer noutra. Um IP padrão no código aponta para a máquina errada, e o import de `constMP` não pode falhar nos testes só porque a variável não está definida. A porta UDP 6789, com `--network host`, é a do host: um peer por máquina.
+A demonstração na nuvem tem cada peer numa máquina. Com `--network host`, a porta UDP 6789 é a do host: um peer por máquina, e cada um precisa anunciar um endereço que os outros alcançam.
 
 ### O que mudou
-- `constMP.py`: endereço ausente vira `None`. Portas e `N_PEERS` continuam com padrão. `check_required(...)` sai com `ERROR:` nomeando a variável que falta. O import não chama isso.
-- GroupMngr, comparisonServer e o peer chamam `check_required` ao iniciar. O peer chama antes de abrir as portas. O IP registrado continua em `netconfig.get_public_ip`: `PEER_ADVERTISE_IP` quando existe; senão, `PEER_IP_MODE` (`public` ou `local`). Modo inválido encerra com `ERROR:`.
-- `scripts/run_servers.sh` constrói a imagem e sobe os dois servidores com `--network host`. `scripts/run_peer.sh` sobe um peer com `--network host` e `NET_ADMIN`. Os dois recusam subir sem `SERVER_ADDR` e `GROUPMNGR_ADDR`. `NETEM` avisa que mexe na interface do host (`NETEM_IFACE`).
+- `scripts/run_servers.sh` constrói a imagem e sobe os dois servidores com `--network host`. `scripts/run_peer.sh` sobe um peer com `--network host` e `NET_ADMIN`. Os dois recusam subir sem `SERVER_ADDR` e `GROUPMNGR_ADDR` e repassam `WORKLOAD` e `WORKLOAD_SEED` (padrão 42; o mesmo valor em todas as máquinas). `NETEM` avisa que mexe na interface do host (`NETEM_IFACE`).
 - O passo a passo está em `docs/execucao-distribuida.md`. A prova local com `N_PEERS=1` está em `docs/evidencias/parte2-host-network.txt`.
