@@ -1,19 +1,51 @@
 # Peer: orchestration only (registration, start signal, round loop, log). The reliable FIFO
 # multicast between the peers (UDP, ACK, retransmission, hold-back) is in multicast.py.
+# This process applies each delivered command to its bank and sends the C2 report.
 from constMP import * #-
+import os
 import random
+import threading
 import time
 import xmlrpc.client
 from xmlrpc.server import SimpleXMLRPCServer
 from multicast import ReliableFifoMulticast, ROUND_TIMEOUT
 from netconfig import get_public_ip
+import workload    # commands this peer sends in a round (C3)
+from bank import Bank
+
+# C3. random is the ordinary load; tanenbaum is the fixed deposit/interest interleaving.
+WORKLOAD = os.environ.get('WORKLOAD', 'random')
+SEED = int(os.environ.get('SEED', '1'))
 
 PEERS = []
 myIpAddr = None
 
+# Replica of the round being delivered. onDeliver runs in the receiver thread, in FIFO
+# order per sender, including commands that were waiting in the hold-back. The replica
+# is swapped before start_round; a delivery of the previous round that arrives in that
+# gap is ignored, so it cannot change the new replica.
+class ReplicaRound:
+  def __init__(self):
+    self.bank = Bank()
+    self.results = []
+
+class App:
+  def __init__(self):
+    self.roundNumber = None
+    self.replica = ReplicaRound()
+
+app = App()
+appLock = threading.Lock()
+
 # Called by the delivery layer for every message, in FIFO order per sender
 def onDeliver(sender, seq, payload):
-  print('Message ' + str(seq) + ' from process ' + str(sender))
+  with appLock:
+    current = mcast.currentRound
+    if current is None or current.number != app.roundNumber:
+      return
+    result = app.replica.bank.apply(payload)
+    app.replica.results.append((sender, seq, result))
+  print('Message ' + str(seq) + ' from process ' + str(sender) + ' ' + result)
 
 mcast = ReliableFifoMulticast(N, onDeliver)
 
@@ -34,6 +66,9 @@ class PeerService:
     if self.nMsgs == 0:
       unregisterFromGroupManager()
     return 'Peer process ' + str(self.myself) + ' started.'
+
+# Missing addresses must fail before any port is bound.
+check_required('SERVER_ADDR', 'GROUPMNGR_ADDR')
 
 # XML-RPC server for the comparison server's start signal. Peer messages stay on UDP.
 peerServer = ReusableSimpleXMLRPCServer(
@@ -91,11 +126,10 @@ def getListOfPeers():
   print ('Got list of peers: ', PEERS)
   return PEERS
 
-# Body moved unchanged from the end of the old MsgHandler.run()
-def sendLog(logList):
-  # The comparison server receives the log by RPC. The round logic above stays as on main.
-  print('Sending the list of messages to the server for comparison...')
-  comparisonProxy().submitLog(logList)
+def sendLog(report):
+  # C2 report. The comparison server still reads report["log"] for Metrics 1 and 2.
+  print('Sending the replica report to the server for comparison...')
+  comparisonProxy().submitLog(report)
 
 # Function to wait for the start signal from the comparison server:
 def waitToStart():
@@ -121,8 +155,14 @@ while 1:
 
   roundNumber = roundNumber + 1
   print('Starting round ' + str(roundNumber))
+  commands = workload.generate(SEED, roundNumber, myself, nMsgs, WORKLOAD)
 
   PEERS = getListOfPeers()
+
+  # Swap the replica before the new round can deliver, then start it (handshakes to all peers).
+  with appLock:
+    app.replica = ReplicaRound()
+    app.roundNumber = roundNumber
 
   # New round (messages of other rounds are no longer accepted) and handshakes to all peers
   mcast.start_round(roundNumber, myself, [(i, ip) for i, ip in enumerate(PEERS)])
@@ -136,7 +176,7 @@ while 1:
     for msgNumber in range(0, nMsgs):
       # Wait some random time between successive messages
       time.sleep(random.randrange(10,100)/1000)
-      mcast.multicast({})
+      mcast.multicast(commands[msgNumber])
 
     # Tell all processes that I have no more messages to send (and how many I sent)
     mcast.end_round()
@@ -158,9 +198,20 @@ while 1:
         str(st['retransmissions']) + ' retransmissions, ' + str(st['duplicates']) + ' duplicates discarded, ' +
         str(st['gaps']) + ' gaps detected, ' + str(st['held_back']) + ' held back')
 
-  # Write log file
+  with appLock:
+    results = [list(item) for item in app.replica.results]
+    balances = {conta: str(valor) for conta, valor in app.replica.bank.balances().items()}
+    digest = app.replica.bank.state_hash()
+
+  # Write log file. check_logs.py still reads the (sender, seq) delivery order.
   logFile = open('logfile'+str(myself)+'.log', 'w')
   logFile.writelines(str(logList))
   logFile.close()
 
-  sendLog(logList)
+  sendLog({
+    'peer': myself,
+    'log': [[sender, seq] for (sender, seq) in logList],
+    'results': results,
+    'balances': balances,
+    'hash': digest,
+  })

@@ -32,6 +32,7 @@
 NET="${1-${NETEM:-}}"
 ROUNDS="${AUTO_ROUNDS:-20,20}"
 NPEERS="${N_PEERS:-6}"
+WORKLOAD="${WORKLOAD:-random}"
 LAST_MSGS="${ROUNDS##*,}"
 
 START=$(date +%s)
@@ -39,13 +40,14 @@ COMMIT=$(git rev-parse --short HEAD)
 if [ -z "$(git status --porcelain)" ]; then TREE=clean; else TREE=dirty; fi
 
 rm -rf logs && mkdir -p logs
-echo "=== NETEM='$NET' AUTO_ROUNDS=$ROUNDS N=$NPEERS ($(date '+%Y-%m-%d %H:%M:%S'), commit $COMMIT $TREE) ==="
-NETEM="$NET" AUTO_ROUNDS="$ROUNDS" N_PEERS="$NPEERS" timeout 400 \
+echo "=== NETEM='$NET' AUTO_ROUNDS=$ROUNDS WORKLOAD=$WORKLOAD N=$NPEERS ($(date '+%Y-%m-%d %H:%M:%S'), commit $COMMIT $TREE) ==="
+echo "command: WORKLOAD=$WORKLOAD AUTO_ROUNDS=$ROUNDS N_PEERS=$NPEERS scripts/run_scenario.sh \"$NET\""
+NETEM="$NET" AUTO_ROUNDS="$ROUNDS" N_PEERS="$NPEERS" WORKLOAD="$WORKLOAD" SEED="${SEED:-1}" timeout 400 \
   docker compose up --build --exit-code-from comparison > compose-up.out 2>&1
 CODE=$?
 echo "NETEM='$NET' código: $CODE"
 echo "--- comparisonServer ---"
-docker compose logs --no-log-prefix comparison | grep -iE "unordered|Found|ERROR"
+docker compose logs --no-log-prefix comparison | grep -iE "Metric 1|Peer log|All peers|unordered|Found|ERROR|WARNING|Metric 3|CONSISTENT|DIVERGENT|Balance diff|Commands with different"
 if [ "$CODE" -ne 0 ]; then
   echo "--- erros dos peers ---"
   docker compose logs peer | grep -iE "ERROR" | tail -n 20
