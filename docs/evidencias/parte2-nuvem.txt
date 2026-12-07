@@ -1,0 +1,233 @@
+=== Demonstração na nuvem (AWS Learner Lab), 2026-12-06 ~21:35-21:40 (UTC-3) ===
+código: clone de origin/main (480815a, contém o #12 em 1297929); imagem mpcomm-parte2 construída em cada VM
+topologia: 4 VMs t3.micro Amazon Linux 2023, --network host, security group mpcomm-sg em cada região
+  servidor (GroupMngr + comparisonServer): us-east-1, IP público 100.25.216.101
+  peer 0: 35.167.220.120 (us-west-2)
+  peer 1: 44.222.229.221 (us-east-1)
+  peer 2: 13.217.224.160 (us-east-1)
+peers: SERVER_ADDR=GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD_SEED=42 PEER_IP_MODE=public; sh scripts/run_peer.sh
+saída abaixo: docker logs mpcomm-comparison (sem as linhas do docker build)
+
+##### Execução 1: WORKLOAD=tanenbaum AUTO_ROUNDS=1,1,1,1,1
+servidor: export SERVER_ADDR=100.25.216.101 GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD=tanenbaum WORKLOAD_SEED=42 AUTO_ROUNDS=1,1,1,1,1
+          sh scripts/run_servers.sh && docker logs -f mpcomm-comparison
+
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 3 messages (expected 3)
+Log 1: 3 messages (expected 3)
+Log 2: 3 messages (expected 3)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 0 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0, 1, 2] hash f2f8d4f2f8667275259e65641af1dbb6ef3e953eb3f6bed08dfe7b72de83da0f balances {'A': 111000, 'B': 100100}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 3 messages (expected 3)
+Log 1: 3 messages (expected 3)
+Log 2: 3 messages (expected 3)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 0 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0, 1, 2] hash f2f8d4f2f8667275259e65641af1dbb6ef3e953eb3f6bed08dfe7b72de83da0f balances {'A': 111000, 'B': 100100}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 3 messages (expected 3)
+Log 1: 3 messages (expected 3)
+Log 2: 3 messages (expected 3)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 2 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0, 1, 2] hash f2f8d4f2f8667275259e65641af1dbb6ef3e953eb3f6bed08dfe7b72de83da0f balances {'A': 111000, 'B': 100100}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 3 messages (expected 3)
+Log 1: 3 messages (expected 3)
+Log 2: 3 messages (expected 3)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 0 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0, 1, 2] hash f2f8d4f2f8667275259e65641af1dbb6ef3e953eb3f6bed08dfe7b72de83da0f balances {'A': 111000, 'B': 100100}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: next round with 1 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 3 messages (expected 3)
+Log 1: 3 messages (expected 3)
+Log 2: 3 messages (expected 3)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 2 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  CONSISTENT
+  peers [0, 1, 2] hash f2f8d4f2f8667275259e65641af1dbb6ef3e953eb3f6bed08dfe7b72de83da0f balances {'A': 111000, 'B': 100100}
+  Balance diff: A=0 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: all rounds done. Exiting.
+
+##### Execução 2: WORKLOAD=random AUTO_ROUNDS=20,20
+servidor: export SERVER_ADDR=100.25.216.101 GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD=random WORKLOAD_SEED=42 AUTO_ROUNDS=20,20
+          sh scripts/run_servers.sh && docker logs -f mpcomm-comparison
+
+AUTO_ROUNDS: next round with 20 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 60 messages (expected 60)
+Log 1: 60 messages (expected 60)
+Log 2: 60 messages (expected 60)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..19) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 39 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  DIVERGENT
+  peers [0] hash 6ac56e55c876a37cd79a905452ccc0775d947b39bcfcea9892a4d01e6d486c21 balances {'A': 33472, 'B': 231255}
+  peers [1, 2] hash 29f73d89bfbfc0d0623ef6a12bdfcd8ecd27f9f7d620a88be924f1cd0fb6d76b balances {'A': 33378, 'B': 229335}
+  Balance diff: A=94 B=1920
+  Commands with different results: 0
+AUTO_ROUNDS: next round with 20 messages per peer
+List of Peers:  ['35.167.220.120', '44.222.229.221', '13.217.224.160']
+Peer process 0 started.
+Peer process 1 started.
+Peer process 2 started.
+Now, wait for the message logs from the communicating peers...
+Received log from peer
+Received log from peer
+Received log from peer
+Log 0: 60 messages (expected 60)
+Log 1: 60 messages (expected 60)
+Log 2: 60 messages (expected 60)
+
+=== Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
+  Peer log 0: OK
+  Peer log 1: OK
+  Peer log 2: OK
+  All peers delivered every message (0..19) without loss, duplicates, or FIFO violations.
+
+=== Metric 2: Total Order Check (Global Interleaving) ===
+  Found 44 unordered message rounds
+  (Demonstration: FIFO order != Total order. Messages from different senders
+   may be delivered in different orders across peers without violating FIFO.)
+
+
+=== Metric 3: Replica consistency ===
+  DIVERGENT
+  peers [0] hash e08bdcc5c75de2e8c73de1ffe64cf8b7c121df41a47d00f6eaa1ad2fc5d6bf47 balances {'A': 215151, 'B': 46665}
+  peers [1, 2] hash d0df5eaaaf6ac2466c1c986c450b54271c802b349b52f22d6a59891e79a81494 balances {'A': 213238, 'B': 46665}
+  Balance diff: A=1913 B=0
+  Commands with different results: 0
+AUTO_ROUNDS: all rounds done. Exiting.

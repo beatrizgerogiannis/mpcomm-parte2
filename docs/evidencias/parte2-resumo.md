@@ -25,4 +25,4 @@ Por peer e rodada: de 6 a 17 retransmissões, de 1 a 10 duplicatas descartadas, d
 
 **ACK casado por ID (#12).** `AUTO_ROUNDS=20,20 scripts/run_scenario.sh "delay 20ms 10ms loss 10%"` saiu com código 0, de 16 a 35 retransmissões por peer e rodada, todas confirmadas (nenhum `giving up`), e 0 violações de FIFO nos seis logs.
 
-A evidência na nuvem (`parte2-nuvem.txt`) entra depois da execução na AWS (#17).
+**Nuvem (#17).** AWS, 3 peers (1 em us-west-2, 2 em us-east-1) e servidores em us-east-1, `PEER_IP_MODE=public`: Métrica 1 OK em todas as rodadas. `tanenbaum` 5 × 1: 5 de 5 `CONSISTENT`. `random` 2 × 20: 2 de 2 `DIVERGENT` (`A=94 B=1920` e `A=1913 B=0`), com a réplica de us-west-2 separada das duas de us-east-1. Saída em [parte2-nuvem.txt](parte2-nuvem.txt).

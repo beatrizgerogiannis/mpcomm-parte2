@@ -268,9 +268,20 @@ O último cenário é o critério da #12: com 10% de perda, de 16 a 35 retransmi
 
 ## Demonstração na nuvem
 
-PENDENTE: preencher com docs/evidencias/parte2-nuvem.txt depois da execução na AWS (#17). Topologia planejada: 5 VMs `t3.micro` (Amazon Linux 2023), servidores e 2 peers em us-east-1, 2 peers em us-west-2, `N_PEERS=4`, `PEER_IP_MODE=public`, cenários `WORKLOAD=tanenbaum` e `WORKLOAD=random`.
+Executado na AWS (Learner Lab) com o código de `origin/main` (`480815a`, que contém a #12). Quatro VMs `t3.micro` com Amazon Linux 2023 e `--network host`: os servidores e os peers 1 e 2 em us-east-1, o peer 0 em us-west-2. `N_PEERS=3`, `PEER_IP_MODE=public`, `WORKLOAD_SEED=42`; os servidores e os peers se acharam só pelos IPs públicos. A saída do comparisonServer está em [parte2-nuvem.txt](docs/evidencias/parte2-nuvem.txt).
 
-O roteiro está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). A única execução fora do Compose até agora é a prova local com `--network host` e um peer ([parte2-host-network.txt](docs/evidencias/parte2-host-network.txt)), que não é nuvem.
+| Cenário | Rodadas × msgs | Métrica 1 | Métrica 2 | Métrica 3 |
+|---|---|---|---|---|
+| `WORKLOAD=tanenbaum` | 5 × 1 | OK nos 3 peers em todas | 0, 0, 2, 0, 2 | 5 de 5 `CONSISTENT` (`A=111000 B=100100`) |
+| `WORKLOAD=random` | 2 × 20 | OK nos 3 peers em todas | 39, 44 | 2 de 2 `DIVERGENT` |
+
+Entre regiões, sem netem, o protocolo entregou tudo: cada log teve as 3 ou as 60 mensagens esperadas, sem falta, duplicata ou violação de FIFO.
+
+No `random`, as duas rodadas divergiram e a divisão seguiu a geografia: a réplica de us-west-2 (peer 0) ficou num grupo e as duas de us-east-1 (peers 1 e 2) no outro. `Balance diff`: `A=94 B=1920` na primeira rodada e `A=1913 B=0` na segunda, com 0 comandos de resultado diferente; só a posição dos `JUROS` entre os outros comandos mudou o saldo.
+
+No `tanenbaum` as cinco rodadas foram `CONSISTENT`, com `A=111000` em todas as réplicas, ou seja, `(100000 + 10000) × 1,01`: o depósito do peer 0 chegou antes dos juros do peer 1 em todas as réplicas. Divergir nesse cenário depende de as duas mensagens se cruzarem no caminho. No Compose com `delay 50ms 40ms` isso aconteceu em 4 de 5 rodadas ([Resultados](#resultados)); nesta execução na nuvem, não aconteceu.
+
+O roteiro está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). Antes da nuvem, os scripts foram provados localmente com `--network host` e um peer ([parte2-host-network.txt](docs/evidencias/parte2-host-network.txt)).
 
 ## Melhorias do código-base
 
