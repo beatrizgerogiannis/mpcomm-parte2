@@ -55,9 +55,9 @@ Mensagens UDP (JSON, listas com as mesmas posições da Parte 1)
 
 Arquivos
 constMP.py — constantes (portas, N, endereços dos servidores)
-GroupMngr.py — registro e listagem de peers (xmlrpc); ID estável por peer (#8)
+GroupMngr.py — registro e listagem de peers (xmlrpc); o ID do peer é a posição na lista (ID estável, #8, adiado para a Parte 3)
 comparisonServer.py — coordena as rodadas; Métrica 1 (FIFO e perdas), Métrica 2 (ordem total, métrica antiga), Métrica 3 (consistência das réplicas, #7)
-peerCommunicatorUDP.py — peer da Parte 1; será substituído por peer.py + multicast.py + transport.py
+peerCommunicatorUDP.py — o peer: orquestra a rodada (papel do peer.py na arquitetura acima), aplica as entregas no bank.py e envia o relatório C2; a entrega fica em multicast.py + transport.py
 reliability.py — lógica pura do protocolo (não alterar o comportamento)
 netconfig.py — IP que o peer anuncia (PEER_ADVERTISE_IP / PEER_IP_MODE) (#15)
 netsim.py — simulação de perda/atraso no código (LOSS_RATE, DELAY_MS, JITTER_MS)
@@ -81,20 +81,21 @@ Não adicione dependências sem avisar e justificar (hoje: só requests).
 Toda mudança de comportamento ou melhoria do código-base vai para CHANGES.md (o que era, por que era problema, o que mudou).
 Mantenha nomes e mensagens de log consistentes com o idioma do arquivo editado.
 Ganchos para a Parte 3: não acoplar a aplicação ao FIFO; IDs estáveis; payload genérico.
-Estado atual (issues no GitHub; quadro "MPComm — Parte 2")
-[ ] #1 Tag parte1-final + este CLAUDE.md (Beatriz)
-[ ] #2 transport.py: JSON no lugar de pickle (Beatriz)
-[ ] #3 multicast.py: ReliableFifoMulticast + interface de entrega (Beatriz)
-[ ] #4 bank.py (Beatriz)
-[ ] #5 peer.py: integra banco + workload, relatório C2, log por rodada (Beatriz)
-[ ] #6 workload.py (Matheus)
-[ ] #7 Métrica 3 no comparisonServer (Matheus)
-[ ] #8 ID estável no GroupMngr (Geovanne)
-[ ] #9 Modo interativo espera os N peers (Geovanne)
-[ ] #10 Evidências da divergência (Matheus)
-[ ] #11 README: aplicação, teoria, limitações — rascunho (Geovanne)
-[ ] #12 ACK casado por ID — funções novas em reliability.py (Geovanne)
-[ ] #13 README final + CHANGES.md (Beatriz)
-[ ] #14 Checklist final (Beatriz)
-[ ] #15 Configuração 100% por variáveis de ambiente: constMP.py + netconfig.py (Geovanne)
-[ ] #16 Execução em máquinas diferentes: scripts docker run --network host + guia (Matheus)
+Estado final da Parte 2 (issues no GitHub; quadro "MPComm — Parte 2")
+[x] #1 Tag parte1-final + este CLAUDE.md (Beatriz)
+[x] #2 transport.py: JSON no lugar de pickle (Beatriz)
+[x] #3 multicast.py: ReliableFifoMulticast + interface de entrega (Beatriz)
+[x] #4 bank.py (Beatriz)
+[x] #5 peer integra banco + workload, relatório C2, log por rodada (Beatriz) — o peer continuou em peerCommunicatorUDP.py
+[x] #6 workload.py (Matheus)
+[x] #7 Métrica 3 no comparisonServer (Matheus)
+[ ] #8 ID estável no GroupMngr (Geovanne) — adiado para a Parte 3; está em Limitações no README
+[ ] #9 Modo interativo espera os N peers (Geovanne) — adiado para a Parte 3; está em Limitações no README
+[x] #10 Evidências da divergência (Matheus) — commit 1297929 clean; docs/evidencias/parte2-resumo.md
+[x] #11 README: aplicação, teoria, limitações — integrado direto no README
+[x] #12 ACK casado por ID (commit 1297929): multicast.py usa peerAddrs[acker] e responde em peerAddrs[sender]
+[x] #13 README final + CHANGES.md (Beatriz)
+[ ] #14 Checklist final (Beatriz) — testes e run_scenario.sh passam (nenhum .py/.sh/.yml mudou desde 1297929); evidências de commit limpo, inclusive a da nuvem; VMs terminadas. Falta: fechar no GitHub as issues já feitas (#5, #6, #7, #10, #11, #13, #15, #16, #17), push final antes de 23:59 e enviar a URL
+[x] #15 Configuração 100% por variáveis de ambiente: constMP.py + netconfig.py (Geovanne)
+[x] #16 Execução em máquinas diferentes: scripts docker run --network host + guia (Matheus)
+[x] #17 Demonstração na nuvem: AWS, 4 VMs t3.micro (servidores + 2 peers em us-east-1, 1 peer em us-west-2), N_PEERS=3, PEER_IP_MODE=public; docs/evidencias/parte2-nuvem.txt (sem prints do console); VMs terminadas

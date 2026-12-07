@@ -1,14 +1,14 @@
-=== Demonstração na nuvem (AWS Learner Lab), 2026-12-06 ~21:35-21:40 (UTC-3) ===
-código: clone de origin/main (480815a, contém o #12 em 1297929); imagem mpcomm-parte2 construída em cada VM
-topologia: 4 VMs t3.micro Amazon Linux 2023, --network host, security group mpcomm-sg em cada região
-  servidor (GroupMngr + comparisonServer): us-east-1, IP público 100.25.216.101
+=== DemonstraÃ§Ã£o na nuvem (AWS Learner Lab), 2026-12-06 ~21:35-21:40 (UTC-3) ===
+cÃ³digo: clone de origin/main (480815a, contÃ©m o #12 em 1297929); imagem mpcomm-parte2 construÃ­da em cada VM
+topologia: 4 VMs t3.micro Amazon Linux 2023, --network host, security group mpcomm-sg em cada regiÃ£o
+  servidor (GroupMngr + comparisonServer): us-east-1, IP pÃºblico 100.25.216.101
   peer 0: 35.167.220.120 (us-west-2)
   peer 1: 44.222.229.221 (us-east-1)
   peer 2: 13.217.224.160 (us-east-1)
 peers: SERVER_ADDR=GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD_SEED=42 PEER_IP_MODE=public; sh scripts/run_peer.sh
-saída abaixo: docker logs mpcomm-comparison (sem as linhas do docker build)
+saÃ­da abaixo: docker logs mpcomm-comparison (sem as linhas do docker build)
 
-##### Execução 1: WORKLOAD=tanenbaum AUTO_ROUNDS=1,1,1,1,1
+##### ExecuÃ§Ã£o 1: WORKLOAD=tanenbaum AUTO_ROUNDS=1,1,1,1,1
 servidor: export SERVER_ADDR=100.25.216.101 GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD=tanenbaum WORKLOAD_SEED=42 AUTO_ROUNDS=1,1,1,1,1
           sh scripts/run_servers.sh && docker logs -f mpcomm-comparison
 
@@ -164,7 +164,7 @@ Log 2: 3 messages (expected 3)
   Commands with different results: 0
 AUTO_ROUNDS: all rounds done. Exiting.
 
-##### Execução 2: WORKLOAD=random AUTO_ROUNDS=20,20
+##### ExecuÃ§Ã£o 2: WORKLOAD=random AUTO_ROUNDS=20,20
 servidor: export SERVER_ADDR=100.25.216.101 GROUPMNGR_ADDR=100.25.216.101 N_PEERS=3 WORKLOAD=random WORKLOAD_SEED=42 AUTO_ROUNDS=20,20
           sh scripts/run_servers.sh && docker logs -f mpcomm-comparison
 
