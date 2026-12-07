@@ -74,7 +74,7 @@ export PEER_ADVERTISE_IP=<endereço que os outros usam para chegar neste peer>
 sh scripts/run_peer.sh
 ```
 
-`PEER_ADVERTISE_IP` é o caminho certo na nuvem: o IP privado da placa da VM, o que as outras máquinas roteiam. Sem ele, `PEER_IP_MODE=public` registra o IP que o ipify devolver, e atrás de NAT esse endereço não recebe o UDP.
+Qual IP anunciar depende de quem alcança quem. Com todas as VMs na mesma VPC, `PEER_ADVERTISE_IP` com o IP privado da placa funciona. Entre regiões da AWS o IP privado não é roteável: deixe `PEER_ADVERTISE_IP` vazia e use `PEER_IP_MODE=public`, e use também o IP público dos servidores em `SERVER_ADDR` e `GROUPMNGR_ADDR`. Na AWS o IP público recebe o UDP (tradução 1:1 para o IP privado, com a porta liberada no security group). Atrás de um NAT doméstico ou compartilhado, não recebe.
 
 Um peer por máquina. O segundo `run_peer.sh` na mesma máquina remove o contêiner `mpcomm-peer` anterior, porque a porta UDP 6789 não comporta dois.
 
@@ -110,7 +110,7 @@ Se usou `NETEM`, remover o contêiner não desfaz o `tc` sozinho. Na interface q
 
 **Firewall.** A rodada não começa e o comparisonServer fica em `waiting for N peers` ou o peer repete `Group manager not available`. A porta de entrada está fechada. Libere as quatro portas da seção acima, no grupo de segurança da nuvem e no firewall do sistema.
 
-**IP público e IP privado.** `PEER_IP_MODE=public` pergunta o IP visto na internet. Numa VM, esse IP muitas vezes é o do NAT, e os outros peers não entregam UDP nele. O GroupMngr e o comparisonServer devem ser anunciados com o endereço que a rota realmente alcança. O peer registra esse mesmo tipo de endereço em `PEER_ADVERTISE_IP`.
+**IP público e IP privado.** `PEER_IP_MODE=public` pergunta o IP visto na internet. Atrás de um NAT compartilhado esse IP não entrega UDP ao peer; numa VM da AWS com IP público, entrega. O GroupMngr, o comparisonServer e os peers devem ser anunciados com o endereço que a rota realmente alcança: o privado dentro de uma VPC, o público entre regiões. Como o ACK é casado pelo ID de quem confirma (#12), o IP de origem dos pacotes não precisa coincidir com o IP registrado.
 
 **NAT.** Dois peers atrás do mesmo NAT, ambos com o IP público, ficam indistinguíveis e o UDP de volta não chega. Cada peer precisa de um endereço próprio alcançável pelos outros, em geral o IP privado da máquina, com as portas liberadas nessa rede.
 

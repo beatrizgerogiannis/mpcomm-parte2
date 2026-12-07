@@ -6,7 +6,7 @@ Na Parte 1 as mensagens do multicast não tinham conteúdo: cada peer só regist
 
 Integrantes: Beatriz Gerogiannis, Geovanne e Matheus.
 
-**Estado desta versão do texto.** Já estão no código: JSON no transporte (#2), camada de entrega `multicast.py` (#3), `bank.py` (#4), o peer como réplica do banco com envio do relatório C2 (#5), `workload.py` (#6), Métrica 3 (#7), configuração 100% por variáveis de ambiente (#15) e scripts e guia de execução em máquinas diferentes (#16). As evidências da divergência (#10) foram geradas antes da junção das branches e serão refeitas. Ainda em aberto, e citados abaixo pelo número da issue: ID estável no GroupMngr (#8), modo interativo que espera os N peers (#9) e ACK casado por ID (#12).
+**Estado desta versão do texto.** Já estão no código: JSON no transporte (#2), camada de entrega `multicast.py` (#3), `bank.py` (#4), o peer como réplica do banco com envio do relatório C2 (#5), `workload.py` (#6), Métrica 3 (#7), configuração 100% por variáveis de ambiente (#15), scripts e guia de execução em máquinas diferentes (#16) e ACK casado por ID (#12). As evidências da divergência (#10) foram geradas no commit `1297929`, com a árvore limpa. Ficam como limitação, para a Parte 3: ID estável no GroupMngr (#8) e modo interativo que espera os N peers (#9).
 
 ## Aplicação: banco replicado
 
@@ -239,21 +239,36 @@ O sistema precisa rodar em máquinas separadas (nuvem), não só no Compose loca
 | `PEER_ADVERTISE_IP` | opcional | IP que o peer registra no GroupMngr, quando definido |
 | `PEER_IP_MODE` | opcional | `public` (consulta `api.ipify.org`) ou `local` (IP da própria máquina ou contêiner) |
 
-[constMP.py](constMP.py) lê tudo do ambiente. Endereço ausente ou em branco vira `None`, e o import não falha (os testes importam o módulo sem as variáveis). Cada programa chama `constMP.check_required(...)` ao começar: o comparisonServer e o peer exigem `SERVER_ADDR` e `GROUPMNGR_ADDR` e saem com `ERROR: required environment variable(s) not set: ...` se faltar alguma; o peer faz isso no começo de `main()`, antes de abrir as portas. O GroupMngr só escuta e não exige endereço. [netconfig.py](netconfig.py) escolhe o IP que o peer registra: `PEER_ADVERTISE_IP`, se definida; senão `PEER_IP_MODE=public` (padrão, consulta o ipify) ou `local` (nome da máquina). Outro valor de `PEER_IP_MODE` encerra o peer com `ERROR:`. Na nuvem, `PEER_ADVERTISE_IP` com o IP privado da VM é o caminho certo: atrás de NAT, o IP público não recebe o UDP dos outros peers.
+[constMP.py](constMP.py) lê tudo do ambiente. Endereço ausente ou em branco vira `None`, e o import não falha (os testes importam o módulo sem as variáveis). Cada programa chama `constMP.check_required(...)` ao começar: o comparisonServer e o peer exigem `SERVER_ADDR` e `GROUPMNGR_ADDR` e saem com `ERROR: required environment variable(s) not set: ...` se faltar alguma; o peer faz isso no começo de `main()`, antes de abrir as portas. O GroupMngr só escuta e não exige endereço. [netconfig.py](netconfig.py) escolhe o IP que o peer registra: `PEER_ADVERTISE_IP`, se definida; senão `PEER_IP_MODE=public` (padrão, consulta o ipify) ou `local` (nome da máquina). Outro valor de `PEER_IP_MODE` encerra o peer com `ERROR:`. Na AWS, o IP público da VM recebe o UDP (o provedor traduz 1:1 para o IP privado, com a porta liberada no security group) e é o único que funciona entre regiões; o IP privado em `PEER_ADVERTISE_IP` só serve com todas as VMs na mesma VPC. Atrás de um NAT doméstico ou compartilhado, o IP público não recebe o UDP dos outros peers.
 
 **IP público × privado e o ACK casado por ID (#12).** O peer registra um IP no GroupMngr (por padrão o público) e os outros enviam para esse IP. Numa nuvem, esse IP não é necessariamente o IP de origem que os outros veem nos pacotes dele. A máquina costuma conhecer só o IP privado, o provedor traduz o endereço (NAT), e o tráfego dentro da mesma rede privada, ou um contêiner atrás da ponte do Docker, pode aparecer com outro endereço.
 
-Hoje o ACK é casado pelo IP de origem do pacote: a pendência é guardada com o IP de destino registrado (`pending_key(dest, msg)`), e o ACK é procurado com o IP de quem o enviou (`key_from_ack(ack, addr[0])`). Se os dois diferem, o ACK chega mas não casa com nada. O remetente retransmite até `MAX_RETRIES`, imprime `ERROR: giving up on ...` e a rodada termina lenta e com erro, embora a mensagem tenha sido entregue. A resposta também é endereçada pelo IP de origem: o ACK é enviado para `(addr[0], 6789)`. A #12 casa o ACK pelo ID de quem confirma (o campo `acker` que a mensagem já carrega, `["ACK", rodada, acker, tipo, remetente, seq]`), nunca pelo IP de origem do pacote.
+Antes da #12 o ACK era casado pelo IP de origem do pacote: a pendência era guardada com o IP de destino registrado (`pending_key(dest, msg)`), e o ACK era procurado com o IP de quem o enviou (`key_from_ack(ack, addr[0])`). Se os dois diferissem, o ACK chegava mas não casava com nada. O remetente retransmitia até `MAX_RETRIES`, imprimia `ERROR: giving up on ...` e a rodada terminava lenta e com erro, embora a mensagem tivesse sido entregue. A resposta também era endereçada pelo IP de origem, `(addr[0], 6789)`.
+
+Agora o ACK é casado pelo ID de quem confirma, o campo `acker` que a mensagem já carrega (`["ACK", rodada, acker, tipo, remetente, seq]`): `handleAck` procura a pendência com `peerAddrs[acker]`, o IP registrado desse peer na lista da rodada. O ACK vai para `peerAddrs[remetente]`, não para o IP de origem do pacote. Um ACK com `acker` fora da lista é descartado, e uma mensagem de remetente fora da lista fica sem ACK; os dois casos imprimem o motivo. Os testes em [tests/test_multicast.py](tests/test_multicast.py) simulam um pacote vindo de um IP diferente do registrado.
 
 ## Resultados
 
-PENDENTE: preencher com docs/evidencias/
+Docker Compose, 6 peers, `WORKLOAD_SEED=42`, commit `1297929` com a árvore limpa (o cabeçalho de cada arquivo traz o commit e o comando). Em todos os cenários o script saiu com código 0, a Métrica 1 passou nos 6 peers em todas as rodadas, o `check_logs.py` terminou OK e não houve linha `ERROR`, `WARNING` nem `giving up`. O resumo está em [parte2-resumo.md](docs/evidencias/parte2-resumo.md).
 
-Material já existente, gerado antes da junção das branches (integração do peer da main, commit `88d052b` com árvore suja, semente antiga de padrão 1): [parte2-sem-netem.txt](docs/evidencias/parte2-sem-netem.txt), [parte2-netem.txt](docs/evidencias/parte2-netem.txt) e [parte2-tanenbaum.txt](docs/evidencias/parte2-tanenbaum.txt). Os cenários `random` precisam ser gerados de novo com o código atual (`WORKLOAD_SEED` padrão 42).
+| Cenário | Arquivo | Rodadas × msgs | Métrica 2 | Métrica 3 |
+|---|---|---|---|---|
+| sem netem, `random` | [parte2-sem-netem.txt](docs/evidencias/parte2-sem-netem.txt) | 3 × 20 | 2, 4, 2 | 3 de 3 `CONSISTENT` |
+| `delay 50ms 40ms loss 5%`, `random` | [parte2-netem.txt](docs/evidencias/parte2-netem.txt) | 3 × 20 | 120, 118, 118 | 3 de 3 `DIVERGENT` |
+| `delay 50ms 40ms`, `tanenbaum` | [parte2-tanenbaum.txt](docs/evidencias/parte2-tanenbaum.txt) | 5 × 1 | 6 em todas | 4 de 5 `DIVERGENT` |
+| `delay 20ms 10ms loss 10%`, `random` | [parte2-ack-id.txt](docs/evidencias/parte2-ack-id.txt) | 2 × 20 | 120, 120 | 2 de 2 `DIVERGENT` |
+
+Sem netem, a rede local entrega quase tudo na ordem de envio: a Métrica 2 marcou poucas posições, e os saldos coincidiram nas três rodadas (`Balance diff: A=0 B=0`).
+
+Com atraso e 5% de perda, a Métrica 1 continuou OK e as três rodadas divergiram: `Balance diff` de `A=35930 B=13582`, `A=15134 B=33951` e `A=15330 B=25910` centavos, com 9, 15 e 11 comandos de resultado diferente entre réplicas (um `SACAR` aceito numa réplica e recusado em outra). Cada peer fez de 6 a 17 retransmissões por rodada e reteve de 12 a 38 mensagens na fila FIFO.
+
+No cenário de Tanenbaum, quatro das cinco rodadas terminaram com `Balance diff: A=100 B=0` e 0 comandos de resultado diferente: o depósito e os juros devolvem `OK` em toda réplica, e só a ordem muda o saldo, em 100 centavos. A rodada 4 terminou `CONSISTENT`.
+
+O último cenário é o critério da #12: com 10% de perda, de 16 a 35 retransmissões por peer e rodada, todas confirmadas, sem `giving up`.
 
 ## Demonstração na nuvem
 
-PENDENTE: preencher com docs/evidencias/
+PENDENTE: preencher com docs/evidencias/parte2-nuvem.txt depois da execução na AWS (#17). Topologia planejada: 5 VMs `t3.micro` (Amazon Linux 2023), servidores e 2 peers em us-east-1, 2 peers em us-west-2, `N_PEERS=4`, `PEER_IP_MODE=public`, cenários `WORKLOAD=tanenbaum` e `WORKLOAD=random`.
 
 O roteiro está em [docs/execucao-distribuida.md](docs/execucao-distribuida.md). A única execução fora do Compose até agora é a prova local com `--network host` e um peer ([parte2-host-network.txt](docs/evidencias/parte2-host-network.txt)), que não é nuvem.
 
@@ -270,17 +285,18 @@ O registro completo, com o que era, por que era problema e o que mudou, está em
 - **Métrica 3 (#7).** O comparisonServer compara o estado final das réplicas (hash, diferença de saldo, comandos com resultado diferente). Antes só media ordem, e a divergência do estado não aparecia em lugar nenhum.
 - **Sem endereço fixo (#15).** `SERVER_ADDR` e `GROUPMNGR_ADDR` caíam num IP fixo de uma máquina na nuvem quando faltavam, e as portas eram constantes. Agora tudo vem do ambiente, e a falta de um endereço obrigatório encerra o programa na partida com mensagem clara.
 - **Execução sem Compose (#16).** Scripts `run_servers.sh` e `run_peer.sh` com `--network host` e o guia [docs/execucao-distribuida.md](docs/execucao-distribuida.md).
+- **ACK casado por ID (#12).** O ACK era casado e respondido pelo IP de origem do pacote, que na nuvem pode não ser o IP registrado; o remetente retransmitia até desistir. Agora o ACK é casado pelo `acker` e enviado ao IP registrado do remetente, os dois tirados da lista de peers da rodada.
 
 Cada módulo novo tem testes de unidade sem rede em [tests/](tests/).
 
 ## Limitações
 
 - **N fixo.** O tamanho do grupo é lido na partida (`N_PEERS`). O comparisonServer espera exatamente N relatórios, e cada rodada espera `READY` e `END` de N peers. Ninguém entra nem sai no meio do experimento.
-- **ID = posição na lista do GroupMngr.** O comparisonServer numera os peers pela ordem de `list()`, e o peer monta a tabela ID → IP com a mesma lista. Se a lista mudar de ordem entre rodadas, o mesmo processo pode receber outro ID. O ID estável é a #8.
+- **ID = posição na lista do GroupMngr.** O comparisonServer numera os peers pela ordem de `list()`, e o peer monta a tabela ID → IP com a mesma lista. Se a lista mudar de ordem entre rodadas, o mesmo processo pode receber outro ID. O ID estável (#8) fica para a Parte 3.
+- **Modo interativo não espera os N peers.** Com `AUTO_ROUNDS` o comparisonServer espera até 60 s pelos registros; no modo interativo ele chama `start` com quem já estiver na lista. Esperar os N peers também nesse modo (#9) fica para a Parte 3.
 - **Peer que reinicia trava os outros.** O processo novo começa da rodada 1, enquanto os outros estão numa rodada adiante. As mensagens dele são tratadas como de rodada passada, e os outros esperam o `READY` dele até o `ROUND_TIMEOUT_S` (120 s), quando a rodada termina com `ERROR`.
 - **Sem autenticação.** O XML-RPC (5678, 5679, 5680) e o UDP 6789 aceitam qualquer um que alcance a porta: dá para registrar um peer falso, chamar `start`, `stop` ou `submitLog`, ou injetar comandos no banco. O JSON validado impede execução de código, mas não impede um pacote forjado. Na nuvem, restrinja as portas aos IPs do grupo.
 - **A guarda de rodada lê a camada de entrega.** O `on_deliver` não recebe o número da rodada, então o peer descobre a rodada da entrega lendo `mcast.currentRound`. Uma camada de entrega nova (Parte 3) precisa expor a rodada que está entregando, ou passar a entregá-la no callback (ver a seção #5 do [CHANGES.md](CHANGES.md)).
-- **ACK casado por IP de origem** até a #12, com o problema descrito em [Execução em máquinas diferentes](#execução-em-máquinas-diferentes).
 - **Um datagrama por comando**, de até 1024 bytes codificado, o tamanho do `recvfrom`.
 - **Divergência por projeto.** Nada nesta parte coordena a ordem entre remetentes. Ordem total, ordem causal, sequenciador e relógios de Lamport são das Partes 3 e 4.
 
@@ -291,7 +307,7 @@ Cada módulo novo tem testes de unidade sem rede em [tests/](tests/).
 - **Payload genérico.** O `DATA` carrega um `dict` qualquer. A camada de entrega não interpreta comandos.
 - **Réplica determinística.** Só inteiros, o estado é zerado por rodada e o `hash` é canônico. Mesma ordem de entrega dá o mesmo `hash` em qualquer máquina.
 - **Mesmo experimento, mesma medida.** O modo `tanenbaum` e o `WORKLOAD_SEED` reproduzem a carga, e a Métrica 3 (#7) é a medida que a Parte 3 precisa levar a "todas as réplicas iguais".
-- **IDs estáveis (#8) e ACK pelo ID (#12).** O protocolo deixa de depender da ordem da lista e do IP de origem.
+- **ACK pelo ID (#12) e IDs estáveis (#8).** O protocolo já não depende do IP de origem do pacote; com a #8 deixa também de depender da ordem da lista.
 
 ## Base: Parte 1
 

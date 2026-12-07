@@ -1,5 +1,5 @@
-=== NETEM='delay 50ms 40ms' AUTO_ROUNDS=1,1,1,1,1 WORKLOAD=tanenbaum N=6 (2026-12-06 14:01:51, commit 88d052b dirty) ===
-command: WORKLOAD=tanenbaum AUTO_ROUNDS=1,1,1,1,1 N_PEERS=6 scripts/run_scenario.sh "delay 50ms 40ms"
+=== NETEM='delay 50ms 40ms' AUTO_ROUNDS=1,1,1,1,1 WORKLOAD=tanenbaum WORKLOAD_SEED=42 N=6 (2026-12-06 20:34:09, commit 1297929 clean) ===
+command: WORKLOAD=tanenbaum WORKLOAD_SEED=42 AUTO_ROUNDS=1,1,1,1,1 N_PEERS=6 scripts/run_scenario.sh "delay 50ms 40ms"
 NETEM='delay 50ms 40ms' código: 0
 --- comparisonServer ---
 === Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
@@ -38,8 +38,8 @@ NETEM='delay 50ms 40ms' código: 0
   All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
   Found 6 unordered message rounds
 === Metric 3: Replica consistency ===
-  CONSISTENT
-  Balance diff: A=0 B=0
+  DIVERGENT
+  Balance diff: A=100 B=0
   Commands with different results: 0
 === Metric 1: FIFO and Completeness Check (Per-Sender Order) ===
   Peer log 0: OK
@@ -64,59 +64,59 @@ NETEM='delay 50ms 40ms' código: 0
   All peers delivered every message (0..0) without loss, duplicates, or FIFO violations.
   Found 6 unordered message rounds
 === Metric 3: Replica consistency ===
-  CONSISTENT
-  Balance diff: A=0 B=0
+  DIVERGENT
+  Balance diff: A=100 B=0
   Commands with different results: 0
---- python3 tests/check_logs.py --since 1796576510 6 1 ---
-logs\logfile0.log: modified 2026-12-06 14:01:56
+--- python3 tests/check_logs.py --since 1796600048 6 1 ---
+logs\logfile0.log: modified 2026-12-06 20:34:13
 logs\logfile0.log: 0 FIFO violations
 logs\logfile0.log: OK (6 entries)
-logs\logfile1.log: modified 2026-12-06 14:01:56
+logs\logfile1.log: modified 2026-12-06 20:34:13
 logs\logfile1.log: 0 FIFO violations
 logs\logfile1.log: OK (6 entries)
-logs\logfile2.log: modified 2026-12-06 14:01:56
+logs\logfile2.log: modified 2026-12-06 20:34:13
 logs\logfile2.log: 0 FIFO violations
 logs\logfile2.log: OK (6 entries)
-logs\logfile3.log: modified 2026-12-06 14:01:56
+logs\logfile3.log: modified 2026-12-06 20:34:13
 logs\logfile3.log: 0 FIFO violations
 logs\logfile3.log: OK (6 entries)
-logs\logfile4.log: modified 2026-12-06 14:01:56
+logs\logfile4.log: modified 2026-12-06 20:34:13
 logs\logfile4.log: 0 FIFO violations
 logs\logfile4.log: OK (6 entries)
-logs\logfile5.log: modified 2026-12-06 14:01:56
+logs\logfile5.log: modified 2026-12-06 20:34:13
 logs\logfile5.log: 0 FIFO violations
 logs\logfile5.log: OK (6 entries)
 OK
 check_logs código: 0
 --- resumos por rodada, erros e avisos (peers e comparison, todas as rodadas) ---
-peer-6        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-2        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-1        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-3        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-5        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-6        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-4        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-6        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-1        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 1 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-2        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-4        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-5        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-6        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-3        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-1        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-2        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-6        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 2 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-2        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-4        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-1        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-6        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-5        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-2        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-3        | Round 3 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-5        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-6        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-4        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-1        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-2        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-5        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-3        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-6        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
-peer-4        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-3        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-2        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-4        | Round 4 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 peer-3        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-5        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-1        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
+peer-4        | Round 5 finished: 6 messages delivered, 0 retransmissions, 0 duplicates discarded, 0 gaps detected, 0 held back
 script código: 0

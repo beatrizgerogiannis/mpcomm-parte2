@@ -674,7 +674,7 @@ Sem o comando na mensagem e sem o relatório C2, FIFO e ordem total aparecem, ma
 ### O que mudou
 - A integração do banco no peer está na #5. Esta issue usa o relatório C2 que o peer envia.
 - `scripts/run_scenario.sh` anota `WORKLOAD`, `WORKLOAD_SEED` e o comando no cabeçalho e inclui a Métrica 1 e a Métrica 3 na evidência.
-- Evidências em `docs/evidencias/`: `parte2-sem-netem.txt` (3 rodadas consistentes), `parte2-netem.txt` (3 divergentes) e `parte2-tanenbaum.txt` (2 de 5 divergentes, diferença de 100 centavos em A). Métrica 1 OK nos três. O cabeçalho registra o commit `88d052b` com árvore suja: foram geradas com a integração do peer da main, antes do merge com a #5, e com a semente de padrão 1 daquela versão. Com `WORKLOAD_SEED` padrão 42, a carga `random` muda; as evidências `random` precisam ser geradas de novo a partir do commit do merge (ou rodadas com `WORKLOAD_SEED=1` para a mesma carga).
+- Evidências em `docs/evidencias/`, refeitas no commit `1297929` com a árvore limpa e `WORKLOAD_SEED=42`: `parte2-sem-netem.txt` (3 de 3 rodadas consistentes), `parte2-netem.txt` (3 de 3 divergentes, até `A=35930` e `B=33951` centavos de diferença) e `parte2-tanenbaum.txt` (4 de 5 divergentes, diferença de 100 centavos em A). Métrica 1 OK, `check_logs` OK e nenhum `ERROR`/`WARNING` nos três. Resumo em `docs/evidencias/parte2-resumo.md`. As versões anteriores eram do commit `88d052b` com árvore suja e foram substituídas.
 
 ## Parte 2 — #15 Configuração 100% por variáveis de ambiente
 
@@ -701,3 +701,18 @@ A demonstração na nuvem tem cada peer numa máquina. Com `--network host`, a p
 ### O que mudou
 - `scripts/run_servers.sh` constrói a imagem e sobe os dois servidores com `--network host`. `scripts/run_peer.sh` sobe um peer com `--network host` e `NET_ADMIN`. Os dois recusam subir sem `SERVER_ADDR` e `GROUPMNGR_ADDR` e repassam `WORKLOAD` e `WORKLOAD_SEED` (padrão 42; o mesmo valor em todas as máquinas). `NETEM` avisa que mexe na interface do host (`NETEM_IFACE`).
 - O passo a passo está em `docs/execucao-distribuida.md`. A prova local com `N_PEERS=1` está em `docs/evidencias/parte2-host-network.txt`.
+
+## Parte 2 — #12 ACK casado por ID
+
+### O que era
+`handleAck` montava a chave da pendência com `addr[0]`, o IP de origem do pacote UDP, e `sendAck` respondia para `(addr[0], 6789)`.
+
+### Por que era problema
+A pendência é guardada com o IP registrado do destino (lista da rodada). Na nuvem o IP de origem que chega no pacote pode ser outro (NAT, IP público × privado, ponte do Docker). O ACK chegava e não casava com nada; o remetente retransmitia até `MAX_RETRIES` e imprimia `ERROR: giving up on ...`, embora a mensagem tivesse sido entregue. O contrato C4 diz que nada pode depender do IP de origem.
+
+### O que mudou
+- `handleAck` lê o `acker` do ACK e procura a pendência com `peerAddrs[acker]`, o IP registrado na lista da rodada. `acker` fora da lista, ou ACK sem rodada em andamento, é descartado com aviso.
+- `sendAck` envia o ACK para `peerAddrs[remetente]`, não para o IP de origem. Remetente fora da lista fica sem ACK, com aviso.
+- `reliability.key_from_ack` não mudou de comportamento; só o comentário diz que `dest` é o IP registrado do acker.
+- `tests/test_multicast.py`: ACK vindo de um IP de origem diferente do registrado fecha a pendência; ACK de uma mensagem recebida de outro IP vai para o IP registrado do remetente. O ajudante `ack_all` usa o ID real de cada destino.
+- Critério: `AUTO_ROUNDS=20,20 scripts/run_scenario.sh "delay 20ms 10ms loss 10%"` saiu com código 0, sem `giving up` (`docs/evidencias/parte2-ack-id.txt`).
